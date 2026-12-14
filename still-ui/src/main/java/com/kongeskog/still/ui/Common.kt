@@ -103,10 +103,26 @@ object Icons {
         moveTo(20f, 13f); lineTo(20f, 18f); arcToRelative(2f, 2f, 0f, false, true, -2f, 2f); lineTo(16.5f, 20f); lineTo(16.5f, 13f); close()
     }
     val Search = lineIcon("Search") { circle(10.5f, 10.5f, 6f); moveTo(15f, 15f); lineTo(20.5f, 20.5f) }
-    val Attach = lineIcon("Attach") {
-        moveTo(4f, 5f); lineTo(20f, 5f); lineTo(20f, 19f); lineTo(4f, 19f); close()
-        moveTo(4f, 16f); lineTo(9f, 11f); lineTo(13f, 15f); lineTo(16f, 12f); lineTo(20f, 16f)
-        circle(15.5f, 8.5f, 1.2f)
+    // Matches Mudita Messages' composer photo icon (ic_image): rounded square, sun, rolling hills.
+    val Attach = lineIcon("Photo") {
+        moveTo(4.75f, 2.75f)
+        lineTo(19.25f, 2.75f)
+        arcToRelative(2f, 2f, 0f, false, true, 2f, 2f)
+        lineTo(21.25f, 19.25f)
+        arcToRelative(2f, 2f, 0f, false, true, -2f, 2f)
+        lineTo(4.75f, 21.25f)
+        arcToRelative(2f, 2f, 0f, false, true, -2f, -2f)
+        lineTo(2.75f, 4.75f)
+        arcToRelative(2f, 2f, 0f, false, true, 2f, -2f)
+        close()
+        circle(14.75f, 8.75f, 2.75f)
+        moveTo(15f, 21f)
+        curveTo(14.566f, 18.714f, 13.324f, 16.655f, 11.497f, 15.19f)
+        curveTo(9.669f, 13.725f, 7.375f, 12.95f, 5.022f, 13.002f)
+        curveTo(4.344f, 13.001f, 3.667f, 13.063f, 3f, 13.189f)
+        moveTo(21f, 16.641f)
+        curveTo(19.999f, 16.216f, 18.949f, 15.999f, 17.892f, 16f)
+        curveTo(16.554f, 15.996f, 15.229f, 16.337f, 14f, 17f)
     }
     val Mic = lineIcon("Voice note") {
         moveTo(9f, 6f); arcToRelative(3f, 3f, 0f, true, true, 6f, 0f); lineTo(15f, 11f); arcToRelative(3f, 3f, 0f, true, true, -6f, 0f); close()
