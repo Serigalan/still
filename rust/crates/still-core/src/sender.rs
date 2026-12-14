@@ -31,7 +31,7 @@ use still_signal::proto::signalservice::{
 use still_store::account::{AccountDao, keys};
 use still_store::chats::{
     ChatDao, MESSAGE_STATUS_FAILED, MESSAGE_STATUS_SENDING, MESSAGE_STATUS_SENT, MessageRow,
-    PollVoteRow, SendLogRow, ThreadRow, UnreadRow,
+    PollRow, PollVoteRow, SendLogRow, ThreadRow, UnreadRow,
 };
 use still_store::{AccountKind, StillStore};
 use tokio::sync::Mutex;
@@ -223,7 +223,6 @@ impl SendQueue {
         row: &MessageRow,
     ) -> Result<DataMessage> {
         let mut dm = self.base_data_message(row.sent_at as u64, row.expires_in.max(0) as u32)?;
-        dm.body = row.body.clone();
 
         let (files, quote_author_aci, poll) = self.store.with_conn(|conn| {
             let dao = ChatDao::new(conn);
@@ -235,14 +234,7 @@ impl SendQueue {
             Ok((files, quote_aci, dao.poll(row.id)?))
         })?;
 
-        if let Some(poll) = poll {
-            dm.poll_create = Some(data_message::PollCreate {
-                question: Some(poll.question),
-                allow_multiple: Some(poll.allow_multiple),
-                options: poll.options,
-            });
-            dm.required_protocol_version = Some(data_message::ProtocolVersion::Polls as u32);
-        }
+        set_text_or_poll(&mut dm, row.body.clone(), poll);
 
         for file in files {
             let ptr = self
@@ -1967,9 +1959,50 @@ fn wrap_data_or_edit(dm: DataMessage, edit_of: Option<u64>) -> Content {
     }
 }
 
+/// Official clients show a poll that also carries a body as plain text, so it only gets its question.
+fn set_text_or_poll(dm: &mut DataMessage, body: Option<String>, poll: Option<PollRow>) {
+    let Some(poll) = poll else {
+        dm.body = body;
+        return;
+    };
+    dm.poll_create = Some(data_message::PollCreate {
+        question: Some(poll.question),
+        allow_multiple: Some(poll.allow_multiple),
+        options: poll.options,
+    });
+    dm.required_protocol_version = Some(data_message::ProtocolVersion::Polls as u32);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::toggled;
+    use super::*;
+
+    #[test]
+    fn a_poll_goes_out_without_a_body() {
+        let mut dm = DataMessage::default();
+        set_text_or_poll(
+            &mut dm,
+            Some("When?".into()),
+            Some(PollRow {
+                message_id: 1,
+                question: "When?".into(),
+                allow_multiple: false,
+                ended: false,
+                options: vec!["Friday".into(), "Saturday".into()],
+                votes: Vec::new(),
+            }),
+        );
+        assert_eq!(dm.body, None);
+        assert_eq!(dm.required_protocol_version, Some(8));
+        let poll = dm.poll_create.expect("poll");
+        assert_eq!(poll.question.as_deref(), Some("When?"));
+        assert_eq!(poll.options, ["Friday", "Saturday"]);
+
+        let mut dm = DataMessage::default();
+        set_text_or_poll(&mut dm, Some("Hi".into()), None);
+        assert_eq!(dm.body.as_deref(), Some("Hi"));
+        assert!(dm.poll_create.is_none() && dm.required_protocol_version.is_none());
+    }
 
     #[test]
     fn a_tap_on_a_poll_option_chooses_replaces_or_drops_it() {
