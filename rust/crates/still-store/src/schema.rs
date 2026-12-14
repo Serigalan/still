@@ -190,9 +190,14 @@ CREATE TABLE IF NOT EXISTS room_master_table (
 );
 "#;
 
-/// Polls, added after v12. Creating them needs no version change, so an older Still can still
-/// open the database.
-const CREATE_POLLS_SQL: &str = r#"
+/// Tables added after v12: polls, and pins changed here that the account does not know yet.
+/// Creating them needs no version change, so an older Still can still open the database.
+const CREATE_ADDED_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS `pending_pin` (
+    `threadId` INTEGER PRIMARY KEY NOT NULL,
+    `pinned` INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS `poll` (
     `messageId` INTEGER NOT NULL,
     `question` TEXT NOT NULL,
@@ -274,6 +279,6 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
             )));
         }
     }
-    conn.execute_batch(CREATE_POLLS_SQL)?;
+    conn.execute_batch(CREATE_ADDED_SQL)?;
     Ok(())
 }
