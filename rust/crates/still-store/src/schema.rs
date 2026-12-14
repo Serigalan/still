@@ -190,6 +190,15 @@ CREATE TABLE IF NOT EXISTS room_master_table (
 );
 "#;
 
+/// Tables added after v12: pins changed here that the account does not know yet.
+/// Creating them needs no version change, so an older Still can still open the database.
+const CREATE_ADDED_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS `pending_pin` (
+    `threadId` INTEGER PRIMARY KEY NOT NULL,
+    `pinned` INTEGER NOT NULL
+);
+"#;
+
 /// All 17 application tables present in Still Room schema v12.
 pub const V12_TABLES: &[&str] = &[
     "key_value",
@@ -225,7 +234,6 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
                 [ROOM_V12_IDENTITY_HASH],
             )?;
             conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
-            Ok(())
         }
         SCHEMA_VERSION => {
             // Ensure all expected tables exist (handles migrated v12 Room DBs cleanly).
@@ -241,10 +249,13 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
                     )));
                 }
             }
-            Ok(())
         }
-        other => Err(StoreError::Schema(format!(
-            "unsupported database schema version {other} (expected 0 or {SCHEMA_VERSION})"
-        ))),
+        other => {
+            return Err(StoreError::Schema(format!(
+                "unsupported database schema version {other} (expected 0 or {SCHEMA_VERSION})"
+            )));
+        }
     }
+    conn.execute_batch(CREATE_ADDED_SQL)?;
+    Ok(())
 }
