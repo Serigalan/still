@@ -227,6 +227,7 @@ impl Directory {
 
     /// Fetches state for every Groups v2 thread with `groupRevision < 0`.
     pub async fn refresh_groups(&self, auth_ws: &ChatConnection) -> Result<usize> {
+        requeue_groups_once(&self.store)?;
         let (self_aci, self_pni, groups) = self.store.with_conn(|conn| {
             let acct = AccountDao::new(conn);
             let aci = acct.aci()?;
@@ -781,6 +782,20 @@ pub fn apply_storage_records(
     })?;
 
     Ok((contacts, groups))
+}
+
+/// Still 0.2.0-0.2.3 could not read group titles and timers, and stored groups as fetched without
+/// them. Queues all groups once so existing installs pick both up.
+pub fn requeue_groups_once(store: &StillStore) -> Result<()> {
+    store.transaction(|conn| {
+        let acct = AccountDao::new(conn);
+        if acct.get_i64(keys::GROUPS_REQUEUED)?.is_none() {
+            ChatDao::new(conn).mark_all_groups_stale()?;
+            acct.put_i64(keys::GROUPS_REQUEUED, 1)?;
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// Persists a decrypted Groups v2 state atomically (members, profile keys, title, revision, timer, editability).
