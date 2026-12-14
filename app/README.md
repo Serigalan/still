@@ -29,11 +29,11 @@ Android backup exclusions, and release APK packaging.
 
 Configured in [`build.gradle.kts`](build.gradle.kts):
 
-- `debug` (`com.kongeskog.still.debug`): includes `DemoActivity`; pass `-Pemulator` to
+- `debug` (`com.serigalan.still.debug`): includes `DemoActivity`; pass `-Pemulator` to
   package `x86_64` alongside `arm64-v8a`.
-- `preview` (`com.kongeskog.still.rust`): R8-minified side-by-side build for testing next
+- `preview` (`com.serigalan.still.rust`): R8-minified side-by-side build for testing next
   to a production install.
-- `release` (`com.kongeskog.still`): R8-minified `arm64-v8a` production build.
+- `release` (`com.serigalan.still`): R8-minified `arm64-v8a` production build.
 
 ## Signing and releases
 

@@ -6,6 +6,10 @@ and your contacts keep using Signal as before.
 
 Still is **unofficial**. It is not made, endorsed or supported by Signal or by Mudita.
 
+This is a fork of [kongeskog/still](https://github.com/kongeskog/still). It is its own app,
+**Still Fork** (`com.serigalan.still`), signed with its own key: it installs next to the
+official Still, shares nothing with it, and is linked to Signal as a separate device.
+
 ## Read this first
 
 - Signal has no supported way for other apps to connect. Still builds directly on Signal's
@@ -14,7 +18,7 @@ Still is **unofficial**. It is not made, endorsed or supported by Signal or by M
 - This is early software, used daily by one person. Parts of it have had little or no
   testing. Don't make it your only way to reach someone who matters until you have tried it
   alongside the official app.
-- Installing means sideloading an APK over USB, from the [releases page](https://github.com/kongeskog/still/releases) or built yourself.
+- Installing means sideloading an APK over USB, from the [releases page](https://github.com/Serigalan/still/releases) or built yourself.
 
 ## Screenshots
 
@@ -79,12 +83,11 @@ in `local.properties`), run `./tools/release-apk.sh`, which writes a verified
 
 ## Setting up
 
-Install the APK from the [releases page](https://github.com/kongeskog/still/releases) the way
-you sideload any other app on the Kompakt. If you are updating from `0.1.x`, install the new
-APK directly over the existing app without uninstalling: Still migrates your conversations,
-keys, and attachments to encrypted storage on first launch and only deletes the old plaintext
-database once it has authenticated with Signal. Downgrading back to `0.1.x` after migration
-is not supported.
+Install the APK from the [releases page](https://github.com/Serigalan/still/releases) the way
+you sideload any other app on the Kompakt. It is a separate app from the official Still, so it
+starts empty: link it to Signal as a new device and bring your history across while linking.
+Both apps can stay installed. If you stop using one, also remove it under Linked devices in
+Signal.
 
 Still starts as a **linked device**, next to the official Signal app, which keeps working.
 You need an existing Signal account: Still cannot register a new phone number yet. If you

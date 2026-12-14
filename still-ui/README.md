@@ -39,5 +39,5 @@ Use `DemoActivity` in the `app` debug build (`gradle assembleDebug -Pemulator`) 
 any screen directly with sample data:
 
 ```sh
-adb shell am start -n com.kongeskog.still.debug/com.kongeskog.still.DemoActivity --es screen chat
+adb shell am start -n com.serigalan.still.debug/com.kongeskog.still.DemoActivity --es screen chat
 ```

@@ -15,12 +15,13 @@ android {
     // Must name the installed NDK, or AGP cannot strip libsignal's 124 MB of debug symbols.
     ndkVersion = "27.1.12297006"
     defaultConfig {
-        applicationId = "com.kongeskog.still"
+        // The fork's own package: it installs next to the official `com.kongeskog.still`.
+        applicationId = "com.serigalan.still"
         minSdk = 31
         targetSdk = 31 // the Kompakt runs Android 12
-        versionCode = 10
-        versionName = "0.2.3"
-        manifestPlaceholders["appLabel"] = "Still"
+        versionCode = 11
+        versionName = "0.3.0"
+        manifestPlaceholders["appLabel"] = "Still Fork"
         // The phone is arm64. `-Pemulator` adds x86_64 for the desktop emulator only.
         ndk { abiFilters += if (project.hasProperty("emulator")) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
     }
@@ -55,8 +56,8 @@ android {
             signingConfig = signingConfigs.findByName("local") ?: signingConfigs.getByName("debug")
         }
         create("preview") {
-            // R8-minified side-by-side build (`com.kongeskog.still.rust`, "Still (Rust)") for
-            // full-speed testing on the Kompakt without touching the production `com.kongeskog.still` install.
+            // R8-minified side-by-side build (`com.serigalan.still.rust`, "Still (Rust)") for
+            // full-speed testing on the Kompakt without touching the production `com.serigalan.still` install.
             initWith(getByName("release"))
             applicationIdSuffix = ".rust"
             versionNameSuffix = "-rust"

@@ -55,7 +55,7 @@ import com.kongeskog.still.ui.TimerScreen
 
 /**
  * Every screen with made-up data, so layout can be checked without an account:
- * `adb shell am start -n com.kongeskog.still.debug/com.kongeskog.still.DemoActivity --es screen chat`.
+ * `adb shell am start -n com.serigalan.still.debug/com.kongeskog.still.DemoActivity --es screen chat`.
  */
 class DemoActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -726,8 +726,8 @@ class SignalClient private constructor(private val context: Context) {
 
     // --- Secondary Device Linking ---
 
-    private fun defaultDeviceName() =
-        if (context.packageName != "com.kongeskog.still") "Still (Rust)" else "Still"
+    /** The app's own name, so builds installed side by side stay apart in Signal's device list. */
+    private fun defaultDeviceName() = context.applicationInfo.loadLabel(context.packageManager).toString()
 
     fun startLinking(deviceName: String = defaultDeviceName()) {
         scope.launch(Dispatchers.IO) {
