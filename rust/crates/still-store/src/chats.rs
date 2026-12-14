@@ -899,6 +899,15 @@ impl<'a> ChatDao<'a> {
         Ok(())
     }
 
+    /// Queues every group for a fresh fetch, keeping what is stored until it succeeds.
+    pub fn mark_all_groups_stale(&self) -> Result<()> {
+        self.conn.execute(
+            "UPDATE thread SET groupRevision = -1 WHERE groupMasterKey IS NOT NULL",
+            [],
+        )?;
+        Ok(())
+    }
+
     pub fn name_of(&self, aci: &str) -> Result<Option<String>> {
         Ok(self
             .conn

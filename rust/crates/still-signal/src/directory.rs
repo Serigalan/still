@@ -554,6 +554,33 @@ fn random_32() -> [u8; 32] {
     buf
 }
 
+/// Encrypts a group attribute (title, timer) the way official clients do: the plaintext carries
+/// a 4-byte padding-length prefix, which `encrypt_blob` alone would leave out.
+fn encrypt_group_attribute(
+    params: &GroupSecretParams,
+    attribute: &gp::GroupAttributeBlob,
+) -> Vec<u8> {
+    params.encrypt_blob_with_padding(random_32(), &attribute.encode_to_vec(), 0)
+}
+
+/// Decrypts a group attribute written by an official client.
+///
+/// Still 0.2.0-0.2.3 wrote attributes without the padding prefix, so those are read as a fallback.
+/// The two cannot be confused: an unpadded attribute starts with a protobuf tag, which as a
+/// padding length always exceeds the blob.
+fn decrypt_group_attribute(
+    params: &GroupSecretParams,
+    ciphertext: &[u8],
+) -> Option<gp::group_attribute_blob::Content> {
+    let plaintext = params
+        .decrypt_blob_with_padding(ciphertext)
+        .or_else(|_| params.decrypt_blob(ciphertext))
+        .ok()?;
+    gp::GroupAttributeBlob::decode(plaintext.as_slice())
+        .ok()?
+        .content
+}
+
 fn build_member_proto(
     params: &GroupSecretParams,
     candidate: &GroupCandidate,
@@ -632,8 +659,8 @@ pub fn build_new_group(
 
     Ok(Group {
         public_key: zkgroup::serialize(&params.get_public_params()).to_vec(),
-        title: params.encrypt_blob(random_32(), &title_blob.encode_to_vec()),
-        disappearing_messages_timer: params.encrypt_blob(random_32(), &timer_blob.encode_to_vec()),
+        title: encrypt_group_attribute(params, &title_blob),
+        disappearing_messages_timer: encrypt_group_attribute(params, &timer_blob),
         access_control: Some(gp::AccessControl {
             attributes: gp::access_control::AccessRequired::Member as i32,
             members: gp::access_control::AccessRequired::Member as i32,
@@ -660,7 +687,7 @@ pub fn build_modify_title_actions(
     gp::group_change::Actions {
         version,
         modify_title: Some(gp::group_change::actions::ModifyTitleAction {
-            title: params.encrypt_blob(random_32(), &blob.encode_to_vec()),
+            title: encrypt_group_attribute(params, &blob),
         }),
         ..Default::default()
     }
@@ -679,7 +706,7 @@ pub fn build_modify_timer_actions(
         version,
         modify_disappearing_message_timer: Some(
             gp::group_change::actions::ModifyDisappearingMessageTimerAction {
-                timer: params.encrypt_blob(random_32(), &blob.encode_to_vec()),
+                timer: encrypt_group_attribute(params, &blob),
             },
         ),
         ..Default::default()
@@ -823,30 +850,25 @@ pub fn decrypt_group_proto(
     let title = if group.title.is_empty() {
         None
     } else {
-        params
-            .decrypt_blob(&group.title)
-            .ok()
-            .and_then(|blob| gp::GroupAttributeBlob::decode(blob.as_slice()).ok())
-            .and_then(|attr| match attr.content {
-                Some(gp::group_attribute_blob::Content::Title(t)) if !t.trim().is_empty() => {
-                    Some(t)
-                }
-                _ => None,
-            })
+        match decrypt_group_attribute(&params, &group.title) {
+            Some(gp::group_attribute_blob::Content::Title(t)) if !t.trim().is_empty() => Some(t),
+            _ => {
+                log::warn!("group title could not be decrypted");
+                None
+            }
+        }
     };
 
     let expire_timer_secs = if group.disappearing_messages_timer.is_empty() {
         0
     } else {
-        params
-            .decrypt_blob(&group.disappearing_messages_timer)
-            .ok()
-            .and_then(|blob| gp::GroupAttributeBlob::decode(blob.as_slice()).ok())
-            .and_then(|attr| match attr.content {
-                Some(gp::group_attribute_blob::Content::DisappearingMessagesDuration(d)) => Some(d),
-                _ => None,
-            })
-            .unwrap_or(0)
+        match decrypt_group_attribute(&params, &group.disappearing_messages_timer) {
+            Some(gp::group_attribute_blob::Content::DisappearingMessagesDuration(d)) => d,
+            _ => {
+                log::warn!("group timer could not be decrypted");
+                0
+            }
+        }
     };
 
     let mut members = Vec::with_capacity(group.members.len());
@@ -981,9 +1003,12 @@ mod tests {
 
         let wire = Group {
             public_key: zkgroup::serialize(&params.get_public_params()).to_vec(),
-            title: params.encrypt_blob([1u8; 32], &title_blob.encode_to_vec()),
-            disappearing_messages_timer: params
-                .encrypt_blob([2u8; 32], &timer_blob.encode_to_vec()),
+            title: params.encrypt_blob_with_padding([1u8; 32], &title_blob.encode_to_vec(), 0),
+            disappearing_messages_timer: params.encrypt_blob_with_padding(
+                [2u8; 32],
+                &timer_blob.encode_to_vec(),
+                8,
+            ),
             version: 4,
             members: vec![gp::Member {
                 user_id: zkgroup::serialize(&enc_uid).to_vec(),
@@ -1010,6 +1035,30 @@ mod tests {
     }
 
     #[test]
+    fn group_attributes_written_without_padding_by_older_still_are_readable() {
+        let master_key = [0x78u8; 32];
+        let params = GroupSecretParams::derive_from_master_key(GroupMasterKey::new(master_key));
+        let title = gp::GroupAttributeBlob {
+            content: Some(gp::group_attribute_blob::Content::Title("Book club".into())),
+        };
+        for (secs, expected) in [(0, 0), (3600, 3600), (2_419_200, 2_419_200)] {
+            let timer = gp::GroupAttributeBlob {
+                content: Some(
+                    gp::group_attribute_blob::Content::DisappearingMessagesDuration(secs),
+                ),
+            };
+            let wire = Group {
+                title: params.encrypt_blob([1u8; 32], &title.encode_to_vec()),
+                disappearing_messages_timer: params.encrypt_blob([2u8; 32], &timer.encode_to_vec()),
+                ..Default::default()
+            };
+            let dec = decrypt_group_proto(master_key, &wire).unwrap();
+            assert_eq!(dec.title.as_deref(), Some("Book club"));
+            assert_eq!(dec.expire_timer_secs, expected);
+        }
+    }
+
+    #[test]
     fn group_mutation_actions_and_contacts_stream_roundtrip() {
         let master_key = [0x91u8; 32];
         let params = GroupSecretParams::derive_from_master_key(GroupMasterKey::new(master_key));
@@ -1017,7 +1066,7 @@ mod tests {
         let title_act = build_modify_title_actions(&params, 5, "Walkers");
         assert_eq!(title_act.version, 5);
         let raw_title = params
-            .decrypt_blob(&title_act.modify_title.unwrap().title)
+            .decrypt_blob_with_padding(&title_act.modify_title.unwrap().title)
             .unwrap();
         let attr = gp::GroupAttributeBlob::decode(raw_title.as_slice()).unwrap();
         assert_eq!(
@@ -1027,7 +1076,7 @@ mod tests {
 
         let timer_act = build_modify_timer_actions(&params, 6, 86_400);
         let raw_timer = params
-            .decrypt_blob(&timer_act.modify_disappearing_message_timer.unwrap().timer)
+            .decrypt_blob_with_padding(&timer_act.modify_disappearing_message_timer.unwrap().timer)
             .unwrap();
         let attr = gp::GroupAttributeBlob::decode(raw_timer.as_slice()).unwrap();
         assert_eq!(

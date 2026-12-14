@@ -120,7 +120,7 @@ mod tests {
     use still_store::chats::{ChatDao, MESSAGE_STATUS_DELIVERED, MESSAGE_STATUS_READ, ThreadRow};
     use still_store::{AccountKind, StillStore};
 
-    use crate::directory::apply_storage_records;
+    use crate::directory::{apply_storage_records, requeue_groups_once};
     use crate::linking::{commit_secondary_link, prepare_secondary_link};
     use crate::platform::{DesktopPower, EventSink, NewMessage};
     use crate::processor::EnvelopeProcessor;
@@ -1354,6 +1354,48 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn groups_fetched_by_older_versions_are_requeued_exactly_once() {
+        let db_file = TempDb::new("requeue-groups");
+        let store = db_file.open(0x46);
+        let tid = store
+            .with_conn(|conn| {
+                ChatDao::new(conn).insert_thread(&ThreadRow {
+                    id: 0,
+                    recipient_id: None,
+                    group_id: Some("group".into()),
+                    group_master_key: Some(vec![0x67; 32]),
+                    title: None,
+                    last_message_at: 0,
+                    snippet: None,
+                    unread: 0,
+                    expire_timer: 0,
+                    group_revision: 12,
+                    can_edit: false,
+                    muted: false,
+                    pinned: false,
+                    blocked: false,
+                    archived: false,
+                })
+            })
+            .unwrap();
+        let queued = || {
+            store
+                .with_conn(|conn| Ok(ChatDao::new(conn).groups_never_fetched()?.len()))
+                .unwrap()
+        };
+
+        assert_eq!(queued(), 0);
+        requeue_groups_once(&store).unwrap();
+        assert_eq!(queued(), 1);
+
+        store
+            .with_conn(|conn| ChatDao::new(conn).set_group(tid, Some("Book club"), 12, 0, false))
+            .unwrap();
+        requeue_groups_once(&store).unwrap();
+        assert_eq!(queued(), 0);
     }
 
     #[test]
