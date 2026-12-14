@@ -1,6 +1,8 @@
 package com.kongeskog.still
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import com.kongeskog.still.bridge.ConnectionService
 import androidx.activity.ComponentActivity
@@ -170,15 +172,87 @@ class MainActivity : ComponentActivity() {
     private var resumed = false
     private val recorder by lazy { VoiceRecorder(this) }
     private val player = VoicePlayer()
-    /** The conversation a picked file is for; set just before the picker opens. */
+    /** The conversation a picked photo or file is for; set just before the picker opens. */
     private var attachTo: Long? = null
-    private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val thread = attachTo ?: return@registerForActivityResult
-        if (uri == null) return@registerForActivityResult
+    /** Optional navigation action (e.g. popping Details) run once a file is picked. */
+    private var afterAttach: (() -> Unit)? = null
+
+    private fun finishAttach(uri: Uri?) {
+        val thread = attachTo
+        val after = afterAttach
+        attachTo = null
+        afterAttach = null
+        if (thread == null || uri == null) return
+        after?.invoke()
         lifecycleScope.launch {
             val file = withContext(Dispatchers.IO) { importUri(this@MainActivity, uri) } ?: return@launch
             SignalClient.get(this@MainActivity).enqueueFile(thread, file.path, file.contentType, file.name, voiceNote = false)
         }
+    }
+
+    private val muditaPhotoPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = if (result.resultCode == RESULT_OK) result.data else null
+        val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        finishAttach(uri)
+    }
+    private val fallbackPhotoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        finishAttach(uri)
+    }
+    private val filePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        finishAttach(uri)
+    }
+    private val photoPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (attachTo == null) return@registerForActivityResult
+        if (granted) {
+            runCatching { muditaPhotoPicker.launch(muditaPhotoPickerIntent()) }
+                .onFailure {
+                    runCatching { fallbackPhotoPicker.launch("image/*") }
+                        .onFailure { attachTo = null; afterAttach = null }
+                }
+        } else {
+            runCatching { fallbackPhotoPicker.launch("image/*") }
+                .onFailure { attachTo = null; afterAttach = null }
+        }
+    }
+
+    private fun muditaPhotoPickerIntent(): Intent =
+        Intent(Intent.ACTION_GET_CONTENT)
+            .setPackage("com.mudita.camera")
+            .setType("kompaktImage/*")
+
+    private fun photoReadPermission(): String =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.READ_MEDIA_IMAGES
+        else Manifest.permission.READ_EXTERNAL_STORAGE
+
+    private fun pickPhoto(threadId: Long) {
+        attachTo = threadId
+        afterAttach = null
+        val intent = muditaPhotoPickerIntent()
+        if (intent.resolveActivity(packageManager) != null) {
+            val permission = photoReadPermission()
+            if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+                runCatching { muditaPhotoPicker.launch(intent) }
+                    .onFailure {
+                        runCatching { fallbackPhotoPicker.launch("image/*") }
+                            .onFailure { attachTo = null; afterAttach = null }
+                    }
+            } else {
+                photoPermission.launch(permission)
+            }
+        } else {
+            runCatching { fallbackPhotoPicker.launch("image/*") }
+                .onFailure { attachTo = null; afterAttach = null }
+        }
+    }
+
+    private fun pickFile(threadId: Long, onPicked: (() -> Unit)? = null) {
+        attachTo = threadId
+        afterAttach = onPicked
+        runCatching { filePicker.launch("*/*") }
+            .onFailure {
+                attachTo = null
+                afterAttach = null
+            }
     }
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) recorder.start()
@@ -457,6 +531,7 @@ class MainActivity : ComponentActivity() {
                 onMember = { id, name -> push(Nav.Member(top.thread, id, name)) },
                 onSafetyNumber = { push(Nav.Safety(top.thread)) },
                 onAddMember = { push(Nav.AddMember(top.thread)) },
+                onSendFile = { pickFile(top.thread, onPicked = pop) },
             )
             is Nav.Member -> {
                 val thread by remember(top.thread) { client.thread(top.thread) }.collectAsState(null)
@@ -556,7 +631,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
             // Linking again is how history is fetched: Signal only offers the transfer to a device as it links.
-            Nav.Relink -> Linking(client, relink = true, onBack = { client.cancelLinking(); pop() }, onLinked = { scope.launch { restart(client) } })
+            // SignalClient already reloads the engine and starts the pending history transfer on link, so
+            // return to the conversation list without shutting down the in-flight transfer.
+            Nav.Relink -> Linking(
+                client,
+                relink = true,
+                onBack = { client.cancelLinking(); pop() },
+                onLinked = {
+                    lastThread.clear()
+                    lastMessages.clear()
+                    lastContacts = null
+                    lastArchived = null
+                    reply = null
+                    editing = null
+                    client.clearLinkState()
+                    ConnectionService.start(this@MainActivity)
+                    stack.clear()
+                    stack.add(Nav.Threads)
+                },
+            )
             Nav.Checks -> Checks(onBack = pop)
             Nav.Scan -> ScanQrScreen(
                 onBack = pop,
@@ -729,10 +822,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             },
-            onAttach = {
-                attachTo = id
-                runCatching { picker.launch("*/*") }
-            },
+            onAttach = { pickPhoto(id) },
             recording = recorder.since.value?.let { RecordingUi(elapsed(it)) },
             onRecord = {
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) recorder.start()
@@ -838,7 +928,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun DetailsPage(client: SignalClient, id: Long, onBack: () -> Unit, onTimer: () -> Unit, onRename: () -> Unit, onMember: (Long, String) -> Unit, onCleared: () -> Unit,
-        onSafetyNumber: () -> Unit, onAddMember: () -> Unit,
+        onSafetyNumber: () -> Unit, onAddMember: () -> Unit, onSendFile: () -> Unit,
     ) {
         val thread by remember(id) { client.thread(id) }.collectAsState(null)
         val settings by client.settings.collectAsState()
@@ -862,6 +952,7 @@ class MainActivity : ComponentActivity() {
             onBlock = { client.setBlocked(id, it) },
             onArchive = { client.setArchived(id, it) },
             onSafetyNumber = onSafetyNumber, onAddMember = onAddMember,
+            onSendFile = onSendFile,
             onLeave = { client.leaveGroup(id); onBack() },
             onMute = { client.setMuted(id, it) },
             onDelete = { client.clearConversation(id); onCleared() },
@@ -985,6 +1076,7 @@ class MainActivity : ComponentActivity() {
                 device = if (account?.deviceId == 1) getString(R.string.app_main_device) else getString(R.string.linked_device_n, account?.deviceId ?: 0),
                 connection = connectionText(connection),
                 isMain = account?.deviceId == 1,
+                signedOut = connection == "Signed out by Signal. Link again.",
                 updateDue = client.updateDue, librariesUpdated = client.librariesUpdated,
                 devices = devices, deviceStatus = deviceStatus, deviceBusy = deviceBusy,
                 devicesRefreshing = devicesRefreshing, devicesUpdatedAt = devicesUpdatedAt,

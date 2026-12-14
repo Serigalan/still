@@ -243,6 +243,7 @@ impl EngineEventSink for NoopEngineEventSink {}
 struct RunningSession {
     aci: String,
     device_id: i32,
+    password: Zeroizing<String>,
     processor: Arc<EnvelopeProcessor>,
     attachments: Arc<AttachmentManager>,
     directory: Arc<Directory>,
@@ -386,9 +387,14 @@ impl StillEngine {
         let Some(info) = self.account_info()? else {
             return Ok(false);
         };
+        let password = self
+            .store
+            .with_conn(|c| AccountDao::new(c).password())?
+            .unwrap_or_default();
         if let Some(existing) = guard.as_ref() {
             if existing.aci == info.aci
                 && existing.device_id == info.device_id
+                && existing.password == password
                 && !*existing.stop_rx.borrow()
             {
                 return Ok(true);
@@ -456,6 +462,7 @@ impl StillEngine {
         let session = Arc::new(RunningSession {
             aci: info.aci,
             device_id: info.device_id,
+            password,
             processor,
             attachments,
             directory,

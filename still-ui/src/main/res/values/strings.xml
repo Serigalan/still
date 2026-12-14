@@ -91,6 +91,7 @@
     <string name="search_messages">Search messages</string>
     <string name="selected">Selected</string>
     <string name="send">Send</string>
+    <string name="send_file">Send file</string>
     <string name="send_voice_note">Send voice note</string>
     <string name="sending_is_off_in_settings">Sending is off in Settings</string>
     <string name="settings">Settings</string>

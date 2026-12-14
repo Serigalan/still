@@ -1357,6 +1357,244 @@ mod tests {
     }
 
     #[test]
+    fn history_import_handles_mentions_group_titles_u64_mute_status_precedence_and_dedup() {
+        let db_file = TempDb::new("history-edge");
+        let store = db_file.open(0x45);
+
+        let self_aci = Aci::from_uuid_bytes([0x73; 16]);
+        let alice_aci = Aci::from_uuid_bytes([0x74; 16]);
+        let group_mk = [0x66u8; 32];
+        let group_id = group_id_b64_from_master_key(group_mk);
+        let eph_key = [0xAAu8; 32];
+        let secrets = still_signal::backup::derive_history_backup_secrets(eph_key, self_aci);
+
+        // Pre-seed the group thread without a title (as storage-service sync does before group fetch).
+        store
+            .with_conn(|conn| {
+                ChatDao::new(conn).insert_thread(&ThreadRow {
+                    id: 0,
+                    recipient_id: None,
+                    group_id: Some(group_id.clone()),
+                    group_master_key: Some(group_mk.to_vec()),
+                    title: None,
+                    last_message_at: 0,
+                    snippet: None,
+                    unread: 0,
+                    expire_timer: 0,
+                    group_revision: -1,
+                    can_edit: false,
+                    muted: false,
+                    pinned: false,
+                    blocked: false,
+                    archived: false,
+                })?;
+                Ok(())
+            })
+            .unwrap();
+
+        fn varint(mut v: u64, out: &mut Vec<u8>) {
+            loop {
+                let mut b = (v & 0x7f) as u8;
+                v >>= 7;
+                if v != 0 {
+                    b |= 0x80;
+                }
+                out.push(b);
+                if v == 0 {
+                    break;
+                }
+            }
+        }
+        fn f_varint(field: u32, v: u64, out: &mut Vec<u8>) {
+            varint((field as u64) << 3, out);
+            varint(v, out);
+        }
+        fn f_bytes(field: u32, data: &[u8], out: &mut Vec<u8>) {
+            varint(((field as u64) << 3) | 2, out);
+            varint(data.len() as u64, out);
+            out.extend_from_slice(data);
+        }
+
+        let frame_info = vec![0x08, 0x01];
+
+        // Recipient #1 = Self
+        let mut r_self = Vec::new();
+        f_varint(1, 1, &mut r_self);
+        f_bytes(5, &[], &mut r_self);
+        let mut frame_r_self = Vec::new();
+        f_bytes(2, &r_self, &mut frame_r_self);
+
+        // Recipient #2 = Alice
+        let mut contact = Vec::new();
+        f_bytes(
+            1,
+            libsignal_core::ServiceId::from(alice_aci)
+                .raw_uuid()
+                .as_bytes(),
+            &mut contact,
+        );
+        f_bytes(11, b"Alice", &mut contact);
+        let mut r_alice = Vec::new();
+        f_varint(1, 2, &mut r_alice);
+        f_bytes(2, &contact, &mut r_alice);
+        let mut frame_r_alice = Vec::new();
+        f_bytes(2, &r_alice, &mut frame_r_alice);
+
+        // Recipient #3 = Group with title "Hikers"
+        let mut title_blob = Vec::new();
+        f_bytes(1, b"Hikers", &mut title_blob);
+        let mut snapshot = Vec::new();
+        f_bytes(2, &title_blob, &mut snapshot);
+        let mut group = Vec::new();
+        f_bytes(1, &group_mk, &mut group);
+        f_bytes(5, &snapshot, &mut group);
+        let mut r_group = Vec::new();
+        f_varint(1, 3, &mut r_group);
+        f_bytes(3, &group, &mut r_group);
+        let mut frame_r_group = Vec::new();
+        f_bytes(2, &r_group, &mut frame_r_group);
+
+        // Chat #20 = Group chat muted until u64::MAX
+        let mut chat = Vec::new();
+        f_varint(1, 20, &mut chat);
+        f_varint(2, 3, &mut chat);
+        f_varint(6, u64::MAX, &mut chat);
+        let mut frame_chat = Vec::new();
+        f_bytes(3, &chat, &mut frame_chat);
+
+        // Item 1: Outgoing group message with mentions (@you and @Alice) + Read & Failed send statuses
+        let mut br_self = Vec::new();
+        f_varint(1, 3, &mut br_self);
+        f_varint(2, 1, &mut br_self);
+        f_bytes(
+            3,
+            libsignal_core::ServiceId::from(self_aci)
+                .raw_uuid()
+                .as_bytes(),
+            &mut br_self,
+        );
+        let mut br_alice = Vec::new();
+        f_varint(1, 9, &mut br_alice);
+        f_varint(2, 1, &mut br_alice);
+        f_bytes(
+            3,
+            libsignal_core::ServiceId::from(alice_aci)
+                .raw_uuid()
+                .as_bytes(),
+            &mut br_alice,
+        );
+        let mut text = Vec::new();
+        f_bytes(1, "Hi \u{FFFC} and \u{FFFC}!".as_bytes(), &mut text);
+        f_bytes(2, &br_self, &mut text);
+        f_bytes(2, &br_alice, &mut text);
+        let mut standard = Vec::new();
+        f_bytes(2, &text, &mut standard);
+
+        let mut status_read = Vec::new();
+        f_varint(1, 2, &mut status_read);
+        f_bytes(6, &[], &mut status_read); // Read
+        let mut status_failed = Vec::new();
+        f_varint(1, 99, &mut status_failed);
+        f_bytes(9, &[], &mut status_failed); // Failed
+        let mut out_details = Vec::new();
+        f_bytes(1, &status_read, &mut out_details);
+        f_bytes(1, &status_failed, &mut out_details);
+
+        let mut item1 = Vec::new();
+        f_varint(1, 20, &mut item1);
+        f_varint(2, 1, &mut item1);
+        f_varint(3, 1_700_000_001_000, &mut item1);
+        f_bytes(9, &out_details, &mut item1);
+        f_bytes(11, &standard, &mut item1);
+        let mut frame_item1 = Vec::new();
+        f_bytes(4, &item1, &mut frame_item1);
+
+        // Item 2: Outgoing message where all recipients failed -> FAILED
+        let mut text2 = Vec::new();
+        f_bytes(1, b"Did not go through", &mut text2);
+        let mut std2 = Vec::new();
+        f_bytes(2, &text2, &mut std2);
+        let mut out_failed = Vec::new();
+        f_bytes(1, &status_failed, &mut out_failed);
+        let mut item2 = Vec::new();
+        f_varint(1, 20, &mut item2);
+        f_varint(2, 1, &mut item2);
+        f_varint(3, 1_700_000_002_000, &mut item2);
+        f_bytes(9, &out_failed, &mut item2);
+        f_bytes(11, &std2, &mut item2);
+        let mut frame_item2 = Vec::new();
+        f_bytes(4, &item2, &mut frame_item2);
+
+        // Item 3: Incoming Poll with question
+        let mut poll = Vec::new();
+        f_bytes(1, b"Trail on Saturday?", &mut poll);
+        let mut inc3 = Vec::new();
+        f_varint(1, 1_700_000_003_100, &mut inc3);
+        let mut item3 = Vec::new();
+        f_varint(1, 20, &mut item3);
+        f_varint(2, 2, &mut item3);
+        f_varint(3, 1_700_000_003_000, &mut item3);
+        f_bytes(8, &inc3, &mut item3);
+        f_bytes(20, &poll, &mut item3);
+        let mut frame_item3 = Vec::new();
+        f_bytes(4, &item3, &mut frame_item3);
+
+        let archive = still_signal::backup::encrypt_backup_frames(
+            &[
+                frame_info,
+                frame_r_self,
+                frame_r_alice,
+                frame_r_group,
+                frame_chat,
+                frame_item1,
+                frame_item2,
+                frame_item3,
+            ],
+            &secrets,
+        )
+        .unwrap();
+
+        let count = crate::history::import_archive_bytes(
+            &store,
+            &self_aci.service_id_string(),
+            eph_key,
+            &archive,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(count, 3);
+
+        // Re-importing the exact same archive must deduplicate all messages.
+        let count_again = crate::history::import_archive_bytes(
+            &store,
+            &self_aci.service_id_string(),
+            eph_key,
+            &archive,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(count_again, 0);
+
+        store
+            .with_conn(|conn| {
+                let dao = ChatDao::new(conn);
+                let thread = dao.thread_by_group(&group_id)?.expect("group thread");
+                assert_eq!(thread.title.as_deref(), Some("Hikers"));
+                assert!(thread.muted);
+
+                let msgs = dao.messages(thread.id, 10)?;
+                assert_eq!(msgs.len(), 3);
+                assert_eq!(msgs[0].body.as_deref(), Some("Hi @you and @Alice!"));
+                assert_eq!(msgs[0].status, MESSAGE_STATUS_READ);
+                assert_eq!(msgs[1].body.as_deref(), Some("Did not go through"));
+                assert_eq!(msgs[1].status, still_store::chats::MESSAGE_STATUS_FAILED);
+                assert_eq!(msgs[2].body.as_deref(), Some("Poll: Trail on Saturday?"));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn signup_primary_promotion_safety_retry_and_calls_bridge() {
         let db_file = TempDb::new("reg-calls");
         let store = db_file.open(0x44);

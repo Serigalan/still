@@ -96,6 +96,7 @@ fun DetailsScreen(
     onDelete: () -> Unit, onMember: (Long) -> Unit,
     onPin: (Boolean) -> Unit = {}, onBlock: (Boolean) -> Unit = {}, onSafetyNumber: () -> Unit = {},
     onAddMember: () -> Unit = {}, onLeave: () -> Unit = {}, onArchive: (Boolean) -> Unit = {},
+    onSendFile: () -> Unit = {},
 ) {
     // Deleting and leaving ask once more in the same row, so no other line moves.
     var confirming by remember { mutableStateOf(false) }
@@ -103,6 +104,7 @@ fun DetailsScreen(
     Screen(state.title, onBack, state.label) {
         LazyColumn(Modifier.fillMaxSize()) {
             item {
+                NavRow(stringResource(R.string.send_file), onClick = onSendFile)
                 if (state.isGroup && state.canEdit) NavRow(stringResource(R.string.group_name), state.title, onRename)
                 if (state.canEdit) NavRow(stringResource(R.string.disappearing_messages), state.timer, onTimer)
                 else ListRow(stringResource(R.string.disappearing_messages), state.timer)
@@ -218,6 +220,8 @@ data class SettingsUi(
     val number: String, val device: String, val connection: String, val version: String,
     /** True once Still is the account's main device rather than a linked one. */
     val isMain: Boolean = false,
+    /** True when Signal has revoked this device's credentials and it must link again. */
+    val signedOut: Boolean = false,
     val updateDue: Boolean = false,
     val librariesUpdated: String = "",
     /** Null while they have not been read (or could not be); empty means only this device. */
@@ -280,11 +284,13 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                     ListRow(stringResource(R.string.number), state.number)
                     ListRow(stringResource(R.string.this_device), state.device)
                     ListRow(stringResource(R.string.connection), state.connection)
-                    if (state.isMain) {
+                    if (state.isMain && !state.signedOut) {
                         val count = state.devices?.let { stringResource(R.string.devices_other, it.size) }
                         NavRow(stringResource(R.string.linked_devices), count) { onOpen(SettingsPage.Devices) }
                     }
-                    if (!state.isMain) {
+                    if (state.signedOut) {
+                        NavRow(stringResource(R.string.link_to_signal), onClick = actions::transferHistory)
+                    } else if (!state.isMain) {
                         NavRow(stringResource(R.string.transfer_history), onClick = actions::transferHistory)
                         NavRow(stringResource(R.string.make_this_the_main_device), onClick = actions::makeMain)
                     }

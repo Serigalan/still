@@ -140,9 +140,21 @@ impl CdnRemoteId {
     fn path(&self) -> String {
         match self {
             Self::Numeric(id) => format!("/attachments/{id}"),
-            Self::StringKey(key) => format!("/attachments/{key}"),
+            Self::StringKey(key) => format!("/attachments/{}", encode_path_segment(key)),
         }
     }
+}
+
+fn encode_path_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Downloads a raw encrypted attachment blob from Signal CDN (`cdn.signal.org`, `cdn2`, `cdn3`).
@@ -370,6 +382,11 @@ pub async fn wait_for_transfer_archive(
     if reply.status == http::StatusCode::NO_CONTENT || reply.body.is_empty() {
         return Ok(None);
     }
+    if reply.status == http::StatusCode::TOO_MANY_REQUESTS {
+        return Err(SignalError::RateLimited(retry_after_from_headers(
+            &reply.headers,
+        )));
+    }
     let reply = reply.ensure_success("/v1/devices/transfer_archive")?;
     let parsed: TransferArchiveResponse = serde_json::from_slice(&reply.body)
         .map_err(|e| SignalError::Transport(format!("parse transfer archive json: {e}")))?;
@@ -400,5 +417,10 @@ mod tests {
         // Valid digest for tampered ciphertext still rejected via HMAC-SHA256 check.
         let bad_digest: [u8; 32] = Sha256::digest(&bad).into();
         assert!(decrypt_attachment(&bad, &*enc.key, &bad_digest, Some(payload.len())).is_err());
+
+        assert_eq!(
+            CdnRemoteId::StringKey("abc+def/123=".into()).path(),
+            "/attachments/abc%2Bdef%2F123%3D"
+        );
     }
 }

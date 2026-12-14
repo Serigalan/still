@@ -91,6 +91,7 @@
     <string name="search_messages">Nachrichten suchen</string>
     <string name="selected">Ausgewählt</string>
     <string name="send">Senden</string>
+    <string name="send_file">Datei senden</string>
     <string name="send_voice_note">Sprachnachricht senden</string>
     <string name="sending_is_off_in_settings">Senden ist in den Einstellungen aus</string>
     <string name="settings">Einstellungen</string>

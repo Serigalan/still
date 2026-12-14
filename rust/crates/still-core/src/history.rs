@@ -1,22 +1,23 @@
 //! Link-and-sync message history importer.
 //!
 //! Port of Kotlin `HistoryImport.kt`:
-//! - Polls `GET /v1/devices/transfer_archive?timeout=30` (up to 60 times) when `history.ephemeral_key`
-//!   is stored from linking
-//! - Downloads the encrypted backup archive from Signal CDN
-//! - Verifies trailing HMAC-SHA256, decrypts AES-256-CBC, gunzips, and imports varint-delimited
-//!   protobuf frames (contacts, groups, chats, messages, quotes, reactions, delivery state, media
-//!   placeholders) in 500-frame atomic SQLite transactions
+//! - Polls `GET /v1/devices/transfer_archive?timeout=30` (up to 60 minutes) when
+//!   `history.ephemeral_key` is stored from linking
+//! - Downloads the encrypted backup archive from Signal CDN (with retries on transient failures)
+//! - Verifies trailing HMAC-SHA256, decrypts AES-256-CBC, streams gunzipped varint-delimited
+//!   protobuf frames (contacts, groups, chats, messages, mentions, quotes, reactions, delivery
+//!   state, media placeholders) in 500-frame atomic SQLite transactions
 //! - Clears `history.ephemeral_key` once imported (or if the archive is unreadable / not offered).
 
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bytes::Bytes;
 use still_signal::SignalError;
 use still_signal::backup::{
-    RawProto, derive_history_backup_secrets, read_next_backup_frame, verify_and_decompress_backup,
+    RawProto, derive_history_backup_secrets, open_verified_backup_reader, read_next_backup_frame,
 };
 use still_signal::cdn::{CdnRemoteId, download_cdn_object, wait_for_transfer_archive};
 use still_signal::cipher::parse_aci;
@@ -34,8 +35,9 @@ use crate::Result;
 use crate::receive::ReceiveLoop;
 
 const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
-const MAX_POLL_ATTEMPTS: usize = 60;
+const MAX_POLL_ATTEMPTS: usize = 120;
 const POLL_TIMEOUT_SECS: u64 = 30;
+const DOWNLOAD_RETRY_BACKOFF_SECS: &[u64] = &[2, 5, 10];
 const BATCH_SIZE: usize = 500;
 
 fn now_millis() -> i64 {
@@ -89,27 +91,34 @@ pub async fn run_if_pending<F>(
     };
 
     on_progress(Some("Downloading history…"));
-    let raw_archive = match download_cdn_object(
-        transport,
-        cdn,
-        &CdnRemoteId::StringKey(cdn_key),
-        MAX_ARCHIVE_BYTES,
-    )
-    .await
-    {
-        Ok(bytes) => {
-            log::info!("Downloaded {} KiB of history archive", bytes.len() / 1024);
-            bytes
-        }
-        Err(e) => {
-            log::warn!("History download failed: {e}");
-            on_progress(None);
-            return;
-        }
-    };
+    let raw_archive =
+        match download_archive_with_retry(transport, cdn, &cdn_key, &mut stop_rx).await {
+            DownloadOutcome::Archive(bytes) => {
+                log::info!("Downloaded {} KiB of history archive", bytes.len() / 1024);
+                bytes
+            }
+            DownloadOutcome::Unavailable => {
+                log::warn!("History archive unavailable on CDN; clearing pending key");
+                clear_history_key(store);
+                on_progress(None);
+                return;
+            }
+            DownloadOutcome::Failed | DownloadOutcome::Stopped => {
+                on_progress(None);
+                return;
+            }
+        };
 
     on_progress(Some("Reading history…"));
-    match import_archive_bytes(store, &self_aci, key_arr, &raw_archive, &mut on_progress) {
+    let result = match open_archive_reader(&self_aci, key_arr, &raw_archive) {
+        Ok(reader) => {
+            // Drop encrypted download buffer before streaming frames to keep peak RAM low.
+            drop(raw_archive);
+            import_archive_reader(store, &self_aci, reader, &mut on_progress)
+        }
+        Err(e) => Err(e),
+    };
+    match result {
         Ok(count) => {
             log::info!("Imported {count} messages of history");
             clear_history_key(store);
@@ -125,6 +134,53 @@ pub async fn run_if_pending<F>(
             on_progress(None);
         }
     }
+}
+
+enum DownloadOutcome {
+    Archive(Bytes),
+    Unavailable,
+    Failed,
+    Stopped,
+}
+
+async fn download_archive_with_retry(
+    transport: &SignalTransport,
+    cdn: u32,
+    cdn_key: &str,
+    stop_rx: &mut watch::Receiver<bool>,
+) -> DownloadOutcome {
+    let remote_id = CdnRemoteId::StringKey(cdn_key.to_owned());
+    let total_attempts = DOWNLOAD_RETRY_BACKOFF_SECS.len() + 1;
+    for attempt in 0..total_attempts {
+        if *stop_rx.borrow() {
+            return DownloadOutcome::Stopped;
+        }
+        let res = tokio::select! {
+            r = download_cdn_object(transport, cdn, &remote_id, MAX_ARCHIVE_BYTES) => r,
+            _ = stop_rx.changed() => return DownloadOutcome::Stopped,
+        };
+        match res {
+            Ok(bytes) => return DownloadOutcome::Archive(bytes),
+            Err(SignalError::HttpStatus { status, .. }) if matches!(status, 403 | 404 | 410) => {
+                log::warn!("History archive CDN returned HTTP {status}");
+                return DownloadOutcome::Unavailable;
+            }
+            Err(e) => {
+                log::warn!(
+                    "History download attempt {}/{} failed: {e}",
+                    attempt + 1,
+                    total_attempts
+                );
+                if let Some(&backoff_secs) = DOWNLOAD_RETRY_BACKOFF_SECS.get(attempt) {
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                        _ = stop_rx.changed() => return DownloadOutcome::Stopped,
+                    }
+                }
+            }
+        }
+    }
+    DownloadOutcome::Failed
 }
 
 enum PollOutcome {
@@ -155,7 +211,8 @@ async fn poll_for_archive(
         };
         match poll_res {
             Ok(Some(resp)) => {
-                if resp.error.is_some() {
+                if let Some(err) = resp.error {
+                    log::info!("Primary ended history transfer: {err}");
                     return PollOutcome::NotOffered;
                 }
                 if let (Some(cdn), Some(key)) = (resp.cdn, resp.key) {
@@ -166,6 +223,24 @@ async fn poll_for_archive(
             Ok(None) => {
                 // 204 timeout: the server waited POLL_TIMEOUT_SECS cleanly.
                 completed_polls += 1;
+            }
+            Err(SignalError::RateLimited(wait)) => {
+                log::warn!(
+                    "History transfer poll rate-limited; waiting {}s",
+                    wait.as_secs()
+                );
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => {}
+                    _ = stop_rx.changed() => return PollOutcome::Stopped,
+                }
+            }
+            Err(SignalError::HttpStatus { status: 400, .. }) => {
+                log::warn!("History transfer poll rejected with HTTP 400");
+                return PollOutcome::NotOffered;
+            }
+            Err(SignalError::HttpStatus { status, .. }) if matches!(status, 401 | 403) => {
+                log::warn!("History transfer poll stopped with HTTP {status}");
+                return PollOutcome::Stopped;
             }
             Err(_) => {
                 // Transient WS disconnect: wait briefly for reconnect without consuming poll budget.
@@ -190,6 +265,17 @@ struct Target {
     is_self: bool,
 }
 
+fn open_archive_reader(
+    self_aci_str: &str,
+    ephemeral_key: [u8; 32],
+    encrypted_archive: &[u8],
+) -> Result<still_signal::backup::VerifiedBackupReader> {
+    let self_aci = parse_aci(Some(self_aci_str), None)
+        .ok_or(SignalError::Config("HistoryImport missing valid ACI"))?;
+    let secrets = derive_history_backup_secrets(ephemeral_key, self_aci);
+    Ok(open_verified_backup_reader(encrypted_archive, &secrets)?)
+}
+
 /// Verifies, decrypts, gunzips, and imports a raw Signal history backup archive into `store`.
 pub fn import_archive_bytes<F>(
     store: &StillStore,
@@ -201,14 +287,22 @@ pub fn import_archive_bytes<F>(
 where
     F: FnMut(Option<&str>),
 {
-    let self_aci = parse_aci(Some(self_aci_str), None)
-        .ok_or(SignalError::Config("HistoryImport missing valid ACI"))?;
-    let secrets = derive_history_backup_secrets(ephemeral_key, self_aci);
-    let decompressed = verify_and_decompress_backup(encrypted_archive, &secrets)?;
+    let reader = open_archive_reader(self_aci_str, ephemeral_key, encrypted_archive)?;
+    import_archive_reader(store, self_aci_str, reader, on_progress)
+}
 
-    let mut cursor = Cursor::new(decompressed.as_slice());
+fn import_archive_reader<R, F>(
+    store: &StillStore,
+    self_aci_str: &str,
+    mut reader: R,
+    on_progress: &mut F,
+) -> Result<usize>
+where
+    R: Read,
+    F: FnMut(Option<&str>),
+{
     // First frame is BackupInfo (skipped, matching HistoryImport.kt).
-    if read_next_backup_frame(&mut cursor)?.is_none() {
+    if read_next_backup_frame(&mut reader)?.is_none() {
         return Ok(0);
     }
 
@@ -237,7 +331,8 @@ where
                     let _ = import_chat(&dao, &c, recipients, chats, now);
                 }
                 if let Some(item) = frame.message(4)
-                    && import_chat_item(&dao, &item, recipients, chats).unwrap_or(false)
+                    && import_chat_item(&dao, self_aci_str, &item, recipients, chats)
+                        .unwrap_or(false)
                 {
                     *imported += 1;
                 }
@@ -250,7 +345,7 @@ where
         Ok(())
     };
 
-    while let Some(frame_bytes) = read_next_backup_frame(&mut cursor)? {
+    while let Some(frame_bytes) = read_next_backup_frame(&mut reader)? {
         if let Ok(proto) = RawProto::parse(&frame_bytes) {
             batch.push(proto);
         }
@@ -349,9 +444,17 @@ fn import_recipient(
         let title = group
             .message(5)
             .and_then(|s| s.message(2))
-            .and_then(|t| t.string(1));
+            .and_then(|t| t.string(1))
+            .filter(|t| !t.trim().is_empty());
         let tid = match dao.thread_by_group(&group_id)? {
-            Some(t) => t.id,
+            Some(t) => {
+                if t.title.is_none()
+                    && let Some(ref title) = title
+                {
+                    dao.set_thread_title_if_missing(t.id, title)?;
+                }
+                t.id
+            }
             None => dao.insert_thread(&ThreadRow {
                 id: 0,
                 recipient_id: None,
@@ -454,7 +557,7 @@ fn import_chat(
         let secs = (c.u64(5).unwrap_or(0) / 1000) as i32;
         dao.set_expire_timer(thread_id, secs)?;
     }
-    if c.i64(6).unwrap_or(0) > now_ms {
+    if c.u64(6).unwrap_or(0) > now_ms.max(0) as u64 {
         dao.set_muted(thread_id, true)?;
     }
     Ok(())
@@ -462,6 +565,7 @@ fn import_chat(
 
 fn import_chat_item(
     dao: &ChatDao<'_>,
+    self_aci: &str,
     i: &RawProto,
     recipients: &HashMap<u64, Target>,
     chats: &HashMap<u64, i64>,
@@ -490,8 +594,7 @@ fn import_chat_item(
     let body = if let Some(std_msg) = standard.as_ref() {
         let text = std_msg
             .message(2)
-            .and_then(|t| t.string(1))
-            .filter(|s| !s.trim().is_empty());
+            .and_then(|t| render_backup_text(dao, self_aci, &t));
         text.or_else(|| {
             std_msg.messages(3).first().map(|file| {
                 if file.u64(2) == Some(1) {
@@ -513,6 +616,11 @@ fn import_chat_item(
         Some("Contact".to_owned())
     } else if i.has(18) {
         Some("View-once media".to_owned())
+    } else if let Some(poll) = i.message(20) {
+        Some(match poll.string(1).filter(|q| !q.trim().is_empty()) {
+            Some(q) => format!("Poll: {q}"),
+            None => "Poll".to_owned(),
+        })
     } else if i.has(20) {
         Some("Poll".to_owned())
     } else {
@@ -528,22 +636,7 @@ fn import_chat_item(
 
     let status = outgoing
         .as_ref()
-        .and_then(|out| {
-            out.messages(1)
-                .iter()
-                .map(|s| {
-                    if s.has(6) || s.has(7) {
-                        MESSAGE_STATUS_READ
-                    } else if s.has(5) {
-                        MESSAGE_STATUS_DELIVERED
-                    } else if s.has(9) {
-                        MESSAGE_STATUS_FAILED
-                    } else {
-                        MESSAGE_STATUS_SENT
-                    }
-                })
-                .max()
-        })
+        .map(resolve_outgoing_status)
         .unwrap_or(MESSAGE_STATUS_SENT);
 
     let received_at = i
@@ -555,8 +648,7 @@ fn import_chat_item(
     let quote = standard.as_ref().and_then(|s| s.message(1));
     let quote_text = quote.as_ref().map(|q| {
         q.message(3)
-            .and_then(|t| t.string(1))
-            .filter(|s| !s.trim().is_empty())
+            .and_then(|t| render_backup_text(dao, self_aci, &t))
             .unwrap_or_else(|| "Attachment".to_owned())
     });
     let quote_author_id = quote
@@ -616,6 +708,71 @@ fn import_chat_item(
     }
 
     Ok(true)
+}
+
+fn resolve_outgoing_status(out: &RawProto) -> i32 {
+    let mut best_success: Option<i32> = None;
+    let mut saw_failed = false;
+    for s in out.messages(1) {
+        if s.has(6) || s.has(7) {
+            best_success = Some(MESSAGE_STATUS_READ);
+        } else if s.has(5) {
+            best_success = Some(
+                best_success
+                    .unwrap_or(MESSAGE_STATUS_SENT)
+                    .max(MESSAGE_STATUS_DELIVERED),
+            );
+        } else if s.has(9) {
+            saw_failed = true;
+        } else {
+            best_success = Some(best_success.unwrap_or(MESSAGE_STATUS_SENT));
+        }
+    }
+    best_success.unwrap_or(if saw_failed {
+        MESSAGE_STATUS_FAILED
+    } else {
+        MESSAGE_STATUS_SENT
+    })
+}
+
+fn render_backup_text(dao: &ChatDao<'_>, self_aci: &str, text: &RawProto) -> Option<String> {
+    let body = text.string(1)?;
+    if body.trim().is_empty() {
+        return None;
+    }
+    let mut mentions: Vec<(usize, usize, String)> = text
+        .messages(2)
+        .into_iter()
+        .filter_map(|range| {
+            let aci = parse_aci(None, range.bytes(3))?;
+            let start = range.u64(1).unwrap_or(0) as usize;
+            let len = range.u64(2).unwrap_or(1) as usize;
+            Some((start, len, aci.service_id_string()))
+        })
+        .collect();
+    if mentions.is_empty() {
+        return Some(body);
+    }
+    mentions.sort_by_key(|m| std::cmp::Reverse(m.0));
+    let mut utf16: Vec<u16> = body.encode_utf16().collect();
+    for (start, len, aci_str) in mentions {
+        let end = start.saturating_add(len);
+        if end > utf16.len() {
+            continue;
+        }
+        let name = if aci_str == self_aci {
+            "you".to_owned()
+        } else {
+            dao.name_of(&aci_str)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "someone".to_owned())
+        };
+        let replacement: Vec<u16> = format!("@{name}").encode_utf16().collect();
+        utf16.splice(start..end, replacement);
+    }
+    let rendered = String::from_utf16_lossy(&utf16);
+    (!rendered.trim().is_empty()).then_some(rendered)
 }
 
 fn join_opt(given: Option<&str>, family: Option<&str>) -> Option<String> {

@@ -240,7 +240,8 @@ class SignalClient private constructor(private val context: Context) {
             if (mapped == LinkState.Linked) {
                 scope.launch {
                     try {
-                        load()
+                        _history.value = null
+                        load(forceReloadCalls = true)
                         _account.value?.let { Log.i("StillLink", "Linked as device ${it.deviceId}") }
                         _linkState.value = mapped
                     } catch (e: Exception) {
@@ -285,7 +286,7 @@ class SignalClient private constructor(private val context: Context) {
     }
 
     /** Reads the stored account and, if linked, starts receiving. Returns true if linked. */
-    suspend fun load(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun load(forceReloadCalls: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val c = core()
         val info = c.accountInfo()
         _account.value = info?.let { AccountInfo(it.number, it.deviceId) }
@@ -294,7 +295,7 @@ class SignalClient private constructor(private val context: Context) {
             val idKey = info.aci to info.deviceId
             var oldCalls: Calls? = null
             synchronized(this@SignalClient) {
-                if (calls == null || callsIdentity != idKey) {
+                if (calls == null || callsIdentity != idKey || forceReloadCalls) {
                     oldCalls = calls
                     calls = Calls(context, c, info.aci, info.deviceId) { _call.value = it }
                     callsIdentity = idKey
@@ -657,6 +658,11 @@ class SignalClient private constructor(private val context: Context) {
                 _linkState.value = null
             }
         }
+    }
+
+    /** Clears the terminal link state after the UI has handled a completed re-link. */
+    fun clearLinkState() {
+        _linkState.value = null
     }
 
     private fun FfiChatMessage.toKotlin() = ChatMessage(

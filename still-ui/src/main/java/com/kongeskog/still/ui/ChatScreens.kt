@@ -403,7 +403,7 @@ private fun Composer(
         }
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarAction(Icons.Attach, stringResource(R.string.attach), onAttach)
+        BarAction(Icons.Attach, stringResource(R.string.photo), onAttach)
         // Pulled left: the field's own 16dp inset on top of the button's margin left the cursor adrift.
         Box(Modifier.weight(1f).offset(x = (-10).dp), contentAlignment = Alignment.CenterStart) {
             TextFieldMMD(

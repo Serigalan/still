@@ -26,7 +26,20 @@ type HmacSha256 = Hmac<Sha256>;
 
 const IV_LEN: usize = 16;
 const MAC_LEN: usize = 32;
+const MAX_FRAME_BYTES: usize = 25 * 1024 * 1024;
 const BACKUP_ENC_DST: &[u8] = b"20241007_SIGNAL_BACKUP_ENCRYPT_MESSAGE_BACKUP:";
+
+/// Owned zeroizing byte buffer usable with [`std::io::Cursor`].
+pub struct ZeroizingBytes(Zeroizing<Vec<u8>>);
+
+impl AsRef<[u8]> for ZeroizingBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+/// Streaming gunzip reader over an HMAC-verified, AES-256-CBC-decrypted Signal backup archive.
+pub type VerifiedBackupReader = GzDecoder<Cursor<ZeroizingBytes>>;
 
 /// Derived `(hmac_key, aes_key)` for a link-and-sync message backup archive.
 pub struct BackupArchiveSecrets {
@@ -55,12 +68,15 @@ pub fn derive_history_backup_secrets(ephemeral_key: [u8; 32], aci: Aci) -> Backu
     BackupArchiveSecrets { hmac_key, aes_key }
 }
 
-/// Verifies trailing HMAC-SHA256, AES-256-CBC decrypts, and gunzips a Signal backup archive
-/// into a stream of varint-length-prefixed protobuf records.
-pub fn verify_and_decompress_backup(
+/// Verifies trailing HMAC-SHA256 and AES-256-CBC decrypts a Signal backup archive, returning a
+/// streaming gzip reader over varint-length-prefixed protobuf frames.
+///
+/// Uses single-member [`GzDecoder`], which stops cleanly at the gzip trailer and ignores any
+/// trailing zero padding appended by Signal's `PaddedGzipOutputStream`.
+pub fn open_verified_backup_reader(
     archive: &[u8],
     secrets: &BackupArchiveSecrets,
-) -> Result<Zeroizing<Vec<u8>>> {
+) -> Result<VerifiedBackupReader> {
     if archive.len() < IV_LEN + MAC_LEN {
         return Err(SignalError::Crypto("backup archive too short"));
     }
@@ -82,7 +98,16 @@ pub fn verify_and_decompress_backup(
             .map_err(|_| SignalError::Crypto("backup archive AES-CBC decrypt failed"))?,
     );
 
-    let mut decoder = GzDecoder::new(Cursor::new(gzipped.as_slice()));
+    Ok(GzDecoder::new(Cursor::new(ZeroizingBytes(gzipped))))
+}
+
+/// Verifies trailing HMAC-SHA256, AES-256-CBC decrypts, and gunzips a Signal backup archive
+/// into a stream of varint-length-prefixed protobuf records.
+pub fn verify_and_decompress_backup(
+    archive: &[u8],
+    secrets: &BackupArchiveSecrets,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let mut decoder = open_verified_backup_reader(archive, secrets)?;
     let mut plain = Zeroizing::new(Vec::new());
     decoder
         .read_to_end(&mut plain)
@@ -165,6 +190,9 @@ pub fn read_next_backup_frame<R: Read>(reader: &mut R) -> Result<Option<Vec<u8>>
             break;
         }
         shift += 7;
+    }
+    if len > MAX_FRAME_BYTES {
+        return Err(SignalError::Crypto("backup frame exceeds maximum size"));
     }
     let mut buf = vec![0u8; len];
     reader
@@ -322,5 +350,68 @@ mod tests {
         let mut tampered = encrypted;
         tampered[20] ^= 0x80;
         assert!(verify_and_decompress_backup(&tampered, &secrets).is_err());
+    }
+
+    #[test]
+    fn padded_full_flush_backup_archive_streams_cleanly() {
+        use flate2::Compression;
+        use flate2::write::GzEncoder;
+        use std::io::Write as _;
+
+        let aci = Aci::from_uuid_bytes([0x55; 16]);
+        let secrets = derive_history_backup_secrets([0x3C; 32], aci);
+        let frame1 = vec![0x08, 1];
+        let frame2 = vec![0x08, 2, 0x12, 4, b't', b'e', b's', b't'];
+        let frame3 = vec![0x08, 3, 0x12, 2, b'o', b'k'];
+
+        // Mimic Signal-Android PaddedGzipOutputStream: flushed blocks + trailing zero padding.
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        for frame in [&frame1, &frame2, &frame3] {
+            write_varint(&mut encoder, frame.len() as u64).unwrap();
+            encoder.write_all(frame).unwrap();
+            encoder.flush().unwrap();
+        }
+        let mut gzipped = encoder.finish().unwrap();
+        gzipped.extend_from_slice(&[0u8; 4096]);
+
+        let iv = [0xABu8; IV_LEN];
+        let ct = aes_256_cbc_encrypt(&gzipped, &*secrets.aes_key, &iv).unwrap();
+        let mut archive = Vec::with_capacity(IV_LEN + ct.len() + MAC_LEN);
+        archive.extend_from_slice(&iv);
+        archive.extend_from_slice(&ct);
+        let mut mac = HmacSha256::new_from_slice(&*secrets.hmac_key).unwrap();
+        mac.update(&archive);
+        archive.extend_from_slice(&mac.finalize().into_bytes());
+
+        let mut reader = open_verified_backup_reader(&archive, &secrets).unwrap();
+        assert_eq!(read_next_backup_frame(&mut reader).unwrap(), Some(frame1));
+        assert_eq!(read_next_backup_frame(&mut reader).unwrap(), Some(frame2));
+        assert_eq!(read_next_backup_frame(&mut reader).unwrap(), Some(frame3));
+        assert_eq!(read_next_backup_frame(&mut reader).unwrap(), None);
+    }
+
+    #[test]
+    fn matches_libsignal_message_backup_key_test_vector() {
+        // Known vector from libsignal/rust/message-backup/src/key.rs (`message_backup_key_legacy`).
+        let aep: libsignal_account_keys::AccountEntropyPool =
+            "dtjs858asj6tv0jzsqrsmj0ubp335pisj98e9ssnss8myoc08drhtcktyawvx45l"
+                .parse()
+                .unwrap();
+        let backup_key = BackupKey::derive_from_account_entropy_pool(&aep);
+        let aci_bytes: [u8; 16] = hex::decode("659aa5f4a28dfcc11ea1b997537a3d95")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let aci = Aci::from_uuid_bytes(aci_bytes);
+
+        let secrets = derive_history_backup_secrets(backup_key.0, aci);
+        assert_eq!(
+            hex::encode(*secrets.hmac_key),
+            "f425e22a607c529717e1e1b29f9fe139f9d1c7e7d01e371c7753c544a3026649"
+        );
+        assert_eq!(
+            hex::encode(*secrets.aes_key),
+            "e143f4ad5668d8bfed2f88562f0693f53bda2c0e55c9d71730f30e24695fd6df"
+        );
     }
 }

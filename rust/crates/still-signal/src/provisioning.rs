@@ -41,16 +41,21 @@ const SYNTHETIC_IV_LEN: usize = 16;
 type HmacSha256 = Hmac<Sha256>;
 
 /// Builds the Signal device-linking QR URI (`sgnl://linkdevice?...`), matching
-/// `ProvisioningSocket.Mode.Link(supportsTransfer = true)`.
+/// Signal-Android `ProvisioningSocket.Mode.Link(linkAndSyncCapable)`.
 pub fn build_link_uri(uuid: &str, ephemeral_pub: &PublicKey, supports_transfer: bool) -> String {
     let pub_b64 = BASE64_NO_PAD.encode(ephemeral_pub.serialize());
     let mut serializer = url::form_urlencoded::Serializer::new(String::new());
     serializer.append_pair("uuid", uuid);
     serializer.append_pair("pub_key", &pub_b64);
-    if supports_transfer {
-        serializer.append_pair("capabilities", "transfer");
-    }
-    format!("sgnl://linkdevice?{}", serializer.finish())
+    let capabilities = if supports_transfer {
+        "backup5,nopni,nopni2"
+    } else {
+        "nopni,nopni2"
+    };
+    format!(
+        "sgnl://linkdevice?{}&capabilities={capabilities}",
+        serializer.finish()
+    )
 }
 
 /// Decrypts a [`ProvisionEnvelope`] sent by the primary device after scanning our QR code.
@@ -657,7 +662,10 @@ mod tests {
 
         let uri = build_link_uri("abc+123==", secondary.public_key(), true);
         assert!(uri.starts_with("sgnl://linkdevice?uuid=abc%2B123%3D%3D&pub_key="));
-        assert!(uri.ends_with("&capabilities=transfer"));
+        assert!(uri.ends_with("&capabilities=backup5,nopni,nopni2"));
+
+        let uri_no_transfer = build_link_uri("abc+123==", secondary.public_key(), false);
+        assert!(uri_no_transfer.ends_with("&capabilities=nopni,nopni2"));
 
         let (parsed_uuid, parsed_key) = parse_link_uri(&uri).unwrap();
         assert_eq!(parsed_uuid, "abc+123==");

@@ -1,12 +1,15 @@
 package com.kongeskog.still
 
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.FileProvider
@@ -16,7 +19,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.Locale
 import java.util.UUID
 
 private const val MAX_IMPORT_BYTES = 100L * 1024L * 1024L
@@ -36,22 +42,105 @@ fun clearOutboxCache(context: Context) {
 
 class Imported(val path: String, val contentType: String, val name: String?)
 
-/** Copies a picked document into ephemeral staging (capped at Signal's 100 MiB limit) so Rust can vault it. */
+/** Copies a picked photo or document into ephemeral staging (capped at Signal's 100 MiB limit) so Rust can vault it. */
 fun importUri(context: Context, uri: Uri): Imported? {
+    val scheme = uri.scheme
+    if (scheme == null || scheme == "file") {
+        // Mudita's ImagePickerActivity returns a raw MediaStore _data filesystem path via Uri.parse(path),
+        // which has scheme == null (and uri.toString() preserves filenames containing '#' or '?').
+        val rawPath = if (scheme == null) uri.toString() else uri.path
+        return rawPath?.takeIf { it.isNotBlank() }?.let { importLocalPath(context, it) }
+    }
     val resolver = context.contentResolver
-    val type = resolver.getType(uri) ?: "application/octet-stream"
     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
     }
-    val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(type) ?: name?.substringAfterLast('.', "bin") ?: "bin"
+    val extFromName = name?.substringAfterLast('.', "")?.lowercase(Locale.US).orEmpty()
+    val rawType = resolver.getType(uri)
+    val type = when {
+        !rawType.isNullOrBlank() && rawType != "application/octet-stream" -> rawType
+        extFromName.isNotEmpty() -> mimeTypeForExtension(extFromName)
+        else -> rawType ?: "application/octet-stream"
+    }
+    val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(type)
+        ?: extFromName.filter { it.isLetterOrDigit() }.ifEmpty { "bin" }
+    val stream = try {
+        resolver.openInputStream(uri)
+    } catch (_: Exception) {
+        null
+    }
+    if (stream == null) {
+        Log.w("Still", "Could not open attachment stream (scheme=$scheme)")
+        return null
+    }
+    return copyToOutbox(context, stream, type, name, extension)
+}
+
+private fun importLocalPath(context: Context, rawPath: String): Imported? {
+    val canonical = runCatching { File(rawPath).canonicalFile }.getOrNull() ?: return null
+    // Never import from Still's own private app directory via an external file path.
+    val appData = runCatching { context.dataDir.canonicalFile }.getOrNull()
+    if (appData != null && (canonical == appData || canonical.path.startsWith(appData.path + File.separator))) {
+        return null
+    }
+    val name = canonical.name.ifBlank { null }
+    val ext = canonical.extension.lowercase(Locale.US)
+    val type = mimeTypeForExtension(ext)
+    val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(type)
+        ?: ext.filter { it.isLetterOrDigit() }.ifEmpty { "bin" }
+    val stream: InputStream = try {
+        FileInputStream(canonical)
+    } catch (_: Exception) {
+        openMediaStoreByPath(context, rawPath) ?: openMediaStoreByPath(context, canonical.path)
+    } ?: run {
+        Log.w("Still", "Could not open local photo path")
+        return null
+    }
+    return copyToOutbox(context, stream, type, name, extension)
+}
+
+@Suppress("DEPRECATION")
+private fun openMediaStoreByPath(context: Context, path: String): InputStream? = try {
+    val resolver = context.contentResolver
+    val projection = arrayOf(MediaStore.Images.Media._ID)
+    val selection = "${MediaStore.MediaColumns.DATA} = ?"
+    resolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, selection, arrayOf(path), null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val id = cursor.getLong(0)
+            val contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+            resolver.openInputStream(contentUri)
+        } else {
+            null
+        }
+    }
+} catch (_: Exception) {
+    null
+}
+
+private fun mimeTypeForExtension(ext: String): String {
+    if (ext.isNotEmpty()) {
+        MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
+    }
+    return when (ext) {
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        "gif" -> "image/gif"
+        "heic", "heif" -> "image/heic"
+        "bmp" -> "image/bmp"
+        else -> "application/octet-stream"
+    }
+}
+
+private fun copyToOutbox(context: Context, input: InputStream, type: String, name: String?, extension: String): Imported? {
     val target = File(outboxDir(context), "out-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.$extension")
     return try {
         var total = 0L
         val buf = ByteArray(64 * 1024)
-        resolver.openInputStream(uri)?.use { input ->
+        input.use { src ->
             FileOutputStream(target).use { out ->
                 while (true) {
-                    val n = input.read(buf)
+                    val n = src.read(buf)
                     if (n <= 0) break
                     total += n
                     if (total > MAX_IMPORT_BYTES) {

@@ -956,6 +956,14 @@ impl<'a> ChatDao<'a> {
         Ok(())
     }
 
+    pub fn set_thread_title_if_missing(&self, thread_id: i64, title: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE thread SET title = ?1 WHERE id = ?2 AND title IS NULL",
+            params![title, thread_id],
+        )?;
+        Ok(())
+    }
+
     pub fn clear_pins(&self) -> Result<()> {
         self.conn.execute("UPDATE thread SET pinned = 0", [])?;
         Ok(())
