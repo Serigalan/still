@@ -87,10 +87,14 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import com.kongeskog.still.bridge.AttachmentKind
+import com.kongeskog.still.ui.AttachScreen
 import com.kongeskog.still.ui.AttachmentItem
 import com.kongeskog.still.ui.AttachmentMedia
 import com.kongeskog.still.ui.AttachmentType
+import com.kongeskog.still.ui.NewPollScreen
 import com.kongeskog.still.ui.PhotoScreen
+import com.kongeskog.still.ui.PollOptionUi
+import com.kongeskog.still.ui.PollUi
 import com.kongeskog.still.ui.RecordingUi
 import java.io.File
 import java.text.SimpleDateFormat
@@ -110,6 +114,8 @@ private sealed interface Nav {
     data object Threads : Nav
     data class Chat(val thread: Long) : Nav
     data class Message(val thread: Long, val message: Long) : Nav
+    data class Attach(val thread: Long) : Nav
+    data class NewPoll(val thread: Long) : Nav
     data class Details(val thread: Long) : Nav
     data class Timer(val thread: Long) : Nav
     data class Rename(val thread: Long) : Nav
@@ -174,7 +180,7 @@ class MainActivity : ComponentActivity() {
     private val player = VoicePlayer()
     /** The conversation a picked photo or file is for; set just before the picker opens. */
     private var attachTo: Long? = null
-    /** Optional navigation action (e.g. popping Details) run once a file is picked. */
+    /** Navigation (such as leaving the attach menu) run once a file is picked. */
     private var afterAttach: (() -> Unit)? = null
 
     private fun finishAttach(uri: Uri?) {
@@ -224,9 +230,9 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.READ_MEDIA_IMAGES
         else Manifest.permission.READ_EXTERNAL_STORAGE
 
-    private fun pickPhoto(threadId: Long) {
+    private fun pickPhoto(threadId: Long, onPicked: () -> Unit) {
         attachTo = threadId
-        afterAttach = null
+        afterAttach = onPicked
         val intent = muditaPhotoPickerIntent()
         if (intent.resolveActivity(packageManager) != null) {
             val permission = photoReadPermission()
@@ -245,7 +251,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun pickFile(threadId: Long, onPicked: (() -> Unit)? = null) {
+    private fun pickFile(threadId: Long, onPicked: () -> Unit) {
         attachTo = threadId
         afterAttach = onPicked
         runCatching { filePicker.launch("*/*") }
@@ -518,7 +524,22 @@ class MainActivity : ComponentActivity() {
                 onDetails = { push(Nav.Details(top.thread)) },
                 onMessage = { push(Nav.Message(top.thread, it)) },
                 onPhoto = { push(Nav.Photo(it)) },
+                onAttach = { push(Nav.Attach(top.thread)) },
             )
+            is Nav.Attach -> {
+                val thread by remember(top.thread) { client.thread(top.thread) }.collectAsState(lastThread[top.thread])
+                AttachScreen(
+                    onBack = pop,
+                    onPhoto = { pickPhoto(top.thread, onPicked = pop) },
+                    onFile = { pickFile(top.thread, onPicked = pop) },
+                    onPoll = if (thread?.isGroup == true) { { push(Nav.NewPoll(top.thread)) } } else null,
+                )
+            }
+            is Nav.NewPoll -> NewPollScreen(onBack = pop) { question, options, allowMultiple ->
+                client.enqueuePoll(top.thread, question, options, allowMultiple)
+                pop() // to the attach menu
+                pop() // to the conversation
+            }
             is Nav.Photo -> PhotoScreen(top.path, onBack = pop)
             is Nav.Message -> MessagePage(
                 client, top, settings, onBack = pop,
@@ -640,6 +661,7 @@ class MainActivity : ComponentActivity() {
                 onLinked = {
                     lastThread.clear()
                     lastMessages.clear()
+                    drafts.clear()
                     lastContacts = null
                     lastArchived = null
                     reply = null
@@ -711,6 +733,8 @@ class MainActivity : ComponentActivity() {
 
     private val lastThread = HashMap<Long, com.kongeskog.still.bridge.ThreadSummary>()
     private val lastMessages = HashMap<Long, List<com.kongeskog.still.bridge.ChatMessage>>()
+    /** Text written but not sent, so that a visit to another screen does not lose it. */
+    private val drafts = HashMap<Long, String>()
     private var lastContacts: List<com.kongeskog.still.bridge.Contact>? = null
     private var lastArchived: List<com.kongeskog.still.bridge.ThreadSummary>? = null
 
@@ -721,6 +745,7 @@ class MainActivity : ComponentActivity() {
         inCall: Boolean = false,
         replyTo: Long?, onReplyDone: () -> Unit, editing: Long?, onEditDone: () -> Unit,
         onBack: () -> Unit, onDetails: () -> Unit, onMessage: (Long) -> Unit, onPhoto: (String) -> Unit,
+        onAttach: () -> Unit,
     ) {
         // Start from what was last shown for this conversation: single e-ink frame on the way in,
         // on the way back from another screen, or when loading earlier messages.
@@ -793,6 +818,12 @@ class MainActivity : ComponentActivity() {
                                 AttachmentKind.File -> AttachmentItem(it.id, AttachmentType.File, it.path, it.name)
                             }
                         },
+                        poll = m.poll?.let { p ->
+                            PollUi(
+                                p.options.map { PollOptionUi(it.text, it.votes, it.chosen) }, p.allowMultiple, p.ended,
+                                canVote = !p.ended && m.status != MessageStatus.Sending && m.status != MessageStatus.Failed,
+                            )
+                        },
                         groupedWithPrev = groupedWithPrev,
                         groupedWithNext = groupedWithNext,
                     )
@@ -822,7 +853,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             },
-            onAttach = { pickPhoto(id) },
+            onAttach = onAttach,
+            onVote = client::vote,
+            draft = drafts[id].orEmpty(),
+            onDraft = { drafts[id] = it },
             recording = recorder.since.value?.let { RecordingUi(elapsed(it)) },
             onRecord = {
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) recorder.start()
@@ -909,9 +943,10 @@ class MainActivity : ComponentActivity() {
                 body = messagePreview(current), sent = fullTime(current.sentAt), status = status.takeIf { current.outgoing },
                 own = current.outgoing && current.status != MessageStatus.Failed,
                 // Signal accepts edits for a day after sending.
-                canEdit = current.outgoing && current.body.isNotEmpty() && current.attachments.isEmpty() && current.status != MessageStatus.Failed &&
+                canEdit = current.outgoing && current.body.isNotEmpty() && current.attachments.isEmpty() && current.poll == null && current.status != MessageStatus.Failed &&
                     System.currentTimeMillis() - current.sentAt < DateUtils.DAY_IN_MILLIS,
                 canCopy = current.body.isNotEmpty(),
+                canEndPoll = current.outgoing && current.poll?.ended == false && current.status != MessageStatus.Sending && current.status != MessageStatus.Failed,
             ),
             onBack = onBack,
             onReact = { emoji -> client.react(current.id, emoji); onBack() },
@@ -923,6 +958,7 @@ class MainActivity : ComponentActivity() {
             },
             onDeleteForMe = { client.deleteForMe(current.id); onBack() },
             onDeleteForEveryone = { client.deleteForEveryone(current.id); onBack() },
+            onEndPoll = { client.endPoll(current.id); onBack() },
         )
     }
 

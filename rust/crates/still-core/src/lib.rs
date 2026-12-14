@@ -931,7 +931,7 @@ mod tests {
 
         // 5) Outgoing message + Delivery & Read Receipt transitions.
         let out_id = processor
-            .outgoing(alice_tid, Some("Bob reply"), None, None)
+            .outgoing(alice_tid, Some("Bob reply"), None, None, None)
             .unwrap()
             .expect("outgoing inserted");
         let out_sent_at = bob_store
@@ -1542,6 +1542,33 @@ mod tests {
         let mut frame_item3 = Vec::new();
         f_bytes(4, &item3, &mut frame_item3);
 
+        // Item 4: an ended poll with a vote from Alice and two from us
+        let mut poll_vote = [Vec::new(), Vec::new()];
+        for (v, voter) in poll_vote.iter_mut().zip([1, 2]) {
+            f_varint(1, voter, v);
+            f_varint(2, 1, v);
+        }
+        let mut option_a = Vec::new();
+        f_bytes(1, b"Ridge", &mut option_a);
+        f_bytes(2, &poll_vote[0], &mut option_a);
+        f_bytes(2, &poll_vote[1], &mut option_a);
+        let mut option_b = Vec::new();
+        f_bytes(1, b"Lake", &mut option_b);
+        f_bytes(2, &poll_vote[0], &mut option_b);
+        let mut poll4 = Vec::new();
+        f_bytes(1, b"Which trail?", &mut poll4);
+        f_varint(2, 1, &mut poll4);
+        f_bytes(3, &option_a, &mut poll4);
+        f_bytes(3, &option_b, &mut poll4);
+        f_varint(4, 1, &mut poll4);
+        let mut item4 = Vec::new();
+        f_varint(1, 20, &mut item4);
+        f_varint(2, 2, &mut item4);
+        f_varint(3, 1_700_000_004_000, &mut item4);
+        f_bytes(20, &poll4, &mut item4);
+        let mut frame_item4 = Vec::new();
+        f_bytes(4, &item4, &mut frame_item4);
+
         let archive = still_signal::backup::encrypt_backup_frames(
             &[
                 frame_info,
@@ -1552,6 +1579,7 @@ mod tests {
                 frame_item1,
                 frame_item2,
                 frame_item3,
+                frame_item4,
             ],
             &secrets,
         )
@@ -1566,7 +1594,7 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!(count, 3);
+        assert_eq!(count, 4);
 
         // Re-importing the exact same archive must deduplicate all messages.
         let count_again = crate::history::import_archive_bytes(
@@ -1588,12 +1616,19 @@ mod tests {
                 assert!(thread.muted);
 
                 let msgs = dao.messages(thread.id, 10)?;
-                assert_eq!(msgs.len(), 3);
+                assert_eq!(msgs.len(), 4);
                 assert_eq!(msgs[0].body.as_deref(), Some("Hi @you and @Alice!"));
                 assert_eq!(msgs[0].status, MESSAGE_STATUS_READ);
                 assert_eq!(msgs[1].body.as_deref(), Some("Did not go through"));
                 assert_eq!(msgs[1].status, still_store::chats::MESSAGE_STATUS_FAILED);
                 assert_eq!(msgs[2].body.as_deref(), Some("Poll: Trail on Saturday?"));
+                assert_eq!(msgs[3].body.as_deref(), Some("Which trail?"));
+                assert_eq!(thread.snippet.as_deref(), Some("Poll: Which trail?"));
+                let poll = dao.poll(msgs[3].id)?.expect("poll");
+                assert!(poll.ended && poll.allow_multiple);
+                assert_eq!(poll.options, ["Ridge", "Lake"]);
+                assert_eq!(poll.own_vote().unwrap().positions, [0, 1]);
+                assert_eq!(poll.votes.len(), 2);
                 Ok(())
             })
             .unwrap();

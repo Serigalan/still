@@ -30,8 +30,8 @@ use still_signal::proto::signalservice::{
 };
 use still_store::account::{AccountDao, keys};
 use still_store::chats::{
-    ChatDao, MESSAGE_STATUS_FAILED, MESSAGE_STATUS_SENT, MessageRow, SendLogRow, ThreadRow,
-    UnreadRow,
+    ChatDao, MESSAGE_STATUS_FAILED, MESSAGE_STATUS_SENDING, MESSAGE_STATUS_SENT, MessageRow,
+    PollVoteRow, SendLogRow, ThreadRow, UnreadRow,
 };
 use still_store::{AccountKind, StillStore};
 use tokio::sync::Mutex;
@@ -225,15 +225,24 @@ impl SendQueue {
         let mut dm = self.base_data_message(row.sent_at as u64, row.expires_in.max(0) as u32)?;
         dm.body = row.body.clone();
 
-        let (files, quote_author_aci) = self.store.with_conn(|conn| {
+        let (files, quote_author_aci, poll) = self.store.with_conn(|conn| {
             let dao = ChatDao::new(conn);
             let files = dao.attachments_of(row.id)?;
             let quote_aci = match row.quote_author_id {
                 Some(rid) => dao.recipient(rid)?.and_then(|r| r.aci),
                 None => None,
             };
-            Ok((files, quote_aci))
+            Ok((files, quote_aci, dao.poll(row.id)?))
         })?;
+
+        if let Some(poll) = poll {
+            dm.poll_create = Some(data_message::PollCreate {
+                question: Some(poll.question),
+                allow_multiple: Some(poll.allow_multiple),
+                options: poll.options,
+            });
+            dm.required_protocol_version = Some(data_message::ProtocolVersion::Polls as u32);
+        }
 
         for file in files {
             let ptr = self
@@ -537,6 +546,99 @@ impl SendQueue {
             .deliver(auth_ws, unauth_ws, &thread, dm, None, None, &[])
             .await;
         Ok(())
+    }
+
+    /// Chooses or drops one option of a poll and tells the conversation. `on_stored` runs once the
+    /// vote is in the database, before it is sent; a vote that reaches nobody is put back.
+    pub async fn vote(
+        &self,
+        auth_ws: &ChatConnection,
+        unauth_ws: Option<&ChatConnection>,
+        message_id: i64,
+        position: u32,
+        on_stored: impl FnOnce(),
+    ) -> Result<()> {
+        let info = self.store.transaction(|conn| {
+            let dao = ChatDao::new(conn);
+            let (Some(target), Some(poll)) = (dao.message(message_id)?, dao.poll(message_id)?)
+            else {
+                return Ok(None);
+            };
+            // Nobody else has a poll of ours that has not gone out yet.
+            if matches!(
+                target.status,
+                MESSAGE_STATUS_SENDING | MESSAGE_STATUS_FAILED
+            ) {
+                return Ok(None);
+            }
+            let Some(thread) = dao.thread(target.thread_id)? else {
+                return Ok(None);
+            };
+            let author_aci = match target.sender_id {
+                Some(rid) => dao.recipient(rid)?.and_then(|r| r.aci),
+                None => Some(self.self_aci.service_id_string()),
+            };
+            let Some(author) = parse_aci(author_aci.as_deref(), None) else {
+                return Ok(None);
+            };
+            let (before, count) = poll
+                .own_vote()
+                .map(|v| (v.positions.clone(), v.vote_count))
+                .unwrap_or_default();
+            let positions = toggled(&before, position, poll.allow_multiple);
+            if !poll.accepts(&positions) {
+                return Ok(None);
+            }
+            let vote = PollVoteRow {
+                voter_id: 0,
+                vote_count: count.saturating_add(1),
+                positions,
+            };
+            dao.put_poll_vote(message_id, &vote)?;
+            Ok(Some((thread, target.sent_at, author, before, vote)))
+        })?;
+        let Some((thread, target_ts, author, before, vote)) = info else {
+            return Ok(());
+        };
+        on_stored();
+
+        let mut dm =
+            self.base_data_message(now_millis() as u64, thread.expire_timer.max(0) as u32)?;
+        dm.poll_vote = Some(data_message::PollVote {
+            target_author_aci_binary: Some(author.service_id_binary()),
+            target_sent_timestamp: Some(target_ts as u64),
+            option_indexes: vote.positions,
+            vote_count: Some(vote.vote_count),
+        });
+        let outcome = self
+            .deliver(auth_ws, unauth_ws, &thread, dm, None, None, &[])
+            .await;
+        if outcome != SendAttempt::Sent {
+            self.store.with_conn(|conn| {
+                ChatDao::new(conn).undo_own_poll_vote(message_id, vote.vote_count, &before)
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Ends one of our own polls. Returns `Ok(true)` only when Signal accepted it.
+    pub async fn end_poll(
+        &self,
+        auth_ws: &ChatConnection,
+        unauth_ws: Option<&ChatConnection>,
+        thread: &ThreadRow,
+        target_sent_at: i64,
+        ended_at_ms: i64,
+    ) -> Result<bool> {
+        let mut dm =
+            self.base_data_message(ended_at_ms as u64, thread.expire_timer.max(0) as u32)?;
+        dm.poll_terminate = Some(data_message::PollTerminate {
+            target_sent_timestamp: Some(target_sent_at as u64),
+        });
+        let outcome = self
+            .deliver(auth_ws, unauth_ws, thread, dm, None, None, &[])
+            .await;
+        Ok(outcome == SendAttempt::Sent)
     }
 
     /// Sends a delete-for-everyone command for one of our own messages.
@@ -1778,6 +1880,20 @@ enum SessionSetupError {
     Fatal,
 }
 
+/// The chosen options after a tap on `position`.
+fn toggled(chosen: &[u32], position: u32, allow_multiple: bool) -> Vec<u32> {
+    if chosen.contains(&position) {
+        return chosen.iter().copied().filter(|&p| p != position).collect();
+    }
+    if !allow_multiple {
+        return vec![position];
+    }
+    let mut next = chosen.to_vec();
+    next.push(position);
+    next.sort_unstable();
+    next
+}
+
 fn setup_err_kind(err: &SessionSetupError) -> &'static str {
     match err {
         SessionSetupError::UntrustedIdentity(_) => "untrusted_identity",
@@ -1831,5 +1947,19 @@ fn wrap_data_or_edit(dm: DataMessage, edit_of: Option<u64>) -> Content {
             content: Some(content::Content::DataMessage(dm)),
             ..Default::default()
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::toggled;
+
+    #[test]
+    fn a_tap_on_a_poll_option_chooses_replaces_or_drops_it() {
+        assert_eq!(toggled(&[], 1, false), [1]);
+        assert_eq!(toggled(&[1], 2, false), [2]);
+        assert!(toggled(&[2], 2, false).is_empty());
+        assert_eq!(toggled(&[2], 0, true), [0, 2]);
+        assert_eq!(toggled(&[0, 2], 0, true), [2]);
     }
 }

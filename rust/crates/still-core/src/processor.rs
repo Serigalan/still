@@ -3,8 +3,8 @@
 //! Full Rust port of Kotlin `EnvelopeProcessor.kt`:
 //! - Incoming `DataMessage`, `EditMessage`, `CallMessage` (offer event), `SyncMessage` (sent + read),
 //!   `ReceiptMessage` (delivery + read ticks)
-//! - Reactions, delete-for-everyone, mentions (`@name`), link preview titles, placeholders
-//!   (view-once, stickers, polls, contacts, payments, badges), disappearing timers, group stale marks
+//! - Reactions, delete-for-everyone, polls (create, vote, end), mentions (`@name`), link preview
+//!   titles, placeholders (view-once, stickers, contacts, payments, badges), disappearing timers, group stale marks
 //! - Local outgoing / edit / delete / clear / timeline event helpers + orphan attachment file cleanup.
 
 use std::sync::Arc;
@@ -20,8 +20,8 @@ use still_signal::proto::signalservice::{
 use still_store::StillStore;
 use still_store::chats::{
     AttachmentRow, ChatDao, MESSAGE_KIND_EVENT, MESSAGE_KIND_NORMAL, MESSAGE_STATUS_DELIVERED,
-    MESSAGE_STATUS_READ, MESSAGE_STATUS_SENDING, MESSAGE_STATUS_SENT, MessageRow, RecipientRow,
-    ThreadRow,
+    MESSAGE_STATUS_READ, MESSAGE_STATUS_SENDING, MESSAGE_STATUS_SENT, MessageRow, PollRow,
+    PollVoteRow, RecipientRow, ThreadRow,
 };
 
 use crate::Result;
@@ -145,6 +145,7 @@ impl EnvelopeProcessor {
         text: Option<&str>,
         reply_to: Option<i64>,
         file: Option<AttachmentRow>,
+        poll: Option<PollRow>,
     ) -> Result<Option<i64>> {
         let now = now_millis();
         let labels = self.labels.get();
@@ -219,7 +220,14 @@ impl EnvelopeProcessor {
                 f.message_id = id;
                 dao.insert_attachment(&f)?;
             }
-            let snip = make_snippet(text, fallback_kind);
+            let snip = match poll {
+                Some(mut p) => {
+                    p.message_id = id;
+                    dao.insert_poll(&p)?;
+                    poll_snippet(&labels, &p.question)
+                }
+                None => make_snippet(text, fallback_kind),
+            };
             dao.touch_thread(thread_id, now, Some(&snip), 0)?;
             Ok(Some(id))
         })?;
@@ -251,15 +259,23 @@ impl EnvelopeProcessor {
             dao.delete_message(message_id)?;
             clean_up_orphans(&dao)?;
             let snip = match dao.last_message(target.thread_id)? {
-                Some(last) => make_snippet_count(
-                    &self.labels.get(),
-                    last.body.as_deref(),
-                    last.attachment_count,
-                ),
+                Some(last) => stored_snippet(&dao, &self.labels.get(), &last)?,
                 None => String::new(),
             };
             dao.set_snippet(target.thread_id, Some(&snip))?;
             Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Closes our own poll once its end, sent `at`, has gone out.
+    pub fn end_poll_locally(&self, message_id: i64, at: i64) -> Result<()> {
+        self.store.transaction(|conn| {
+            let dao = ChatDao::new(conn);
+            let Some(target) = dao.message(message_id)? else {
+                return Ok(());
+            };
+            file_poll_end(&dao, &self.labels.get(), &target, at, now_millis())
         })?;
         Ok(())
     }
@@ -327,7 +343,7 @@ impl EnvelopeProcessor {
         let Some(sent_at) = message.timestamp.map(|t| t as i64) else {
             return Ok(None);
         };
-        self.apply_changes(dao, message, Some(sender))?;
+        self.apply_changes(dao, message, thread, Some(sender), sent_at, now)?;
         if let Some(ev) = event_text(&self.labels.get(), message) {
             insert_event(dao, thread, Some(sender), sent_at, now, &ev, false)?;
         }
@@ -350,10 +366,7 @@ impl EnvelopeProcessor {
         };
         Ok(Some(NewMessage {
             thread_id: thread,
-            body: make_snippet(
-                body.as_deref(),
-                message_kind_label(&self.labels.get(), message),
-            ),
+            body: message_snippet(&self.labels.get(), message, body.as_deref()),
             message_id: id,
         }))
     }
@@ -392,7 +405,7 @@ impl EnvelopeProcessor {
         let Some(sent_at) = sent.timestamp.or(message.timestamp).map(|t| t as i64) else {
             return Ok(None);
         };
-        self.apply_changes(dao, message, None)?;
+        self.apply_changes(dao, message, thread, None, sent_at, now)?;
         if let Some(ev) = event_text(&self.labels.get(), message) {
             insert_event(dao, thread, None, sent_at, now, &ev, false)?;
         }
@@ -417,20 +430,50 @@ impl EnvelopeProcessor {
         &self,
         dao: &ChatDao<'_>,
         message: &DataMessage,
+        thread: i64,
         sender_id: Option<i64>,
+        sent_at: i64,
+        now: i64,
     ) -> still_store::Result<()> {
+        if let Some(vote) = message.poll_vote.as_ref()
+            && let Some(author) = parse_service_id(None, vote.target_author_aci_binary.as_deref())
+            && let Some(author_id) = self.message_author(dao, &author.service_id_string())?
+            && let Some(ts) = vote.target_sent_timestamp
+            && let Some(target) = dao.message_by(ts as i64, author_id)?
+            && target.thread_id == thread
+            && let Some(poll) = dao.poll(target.id)?
+        {
+            let mut positions = vote.option_indexes.clone();
+            positions.sort_unstable();
+            positions.dedup();
+            if poll.accepts(&positions) {
+                dao.put_poll_vote(
+                    target.id,
+                    &PollVoteRow {
+                        voter_id: sender_id.unwrap_or(0),
+                        vote_count: vote.vote_count.unwrap_or(0),
+                        positions,
+                    },
+                )?;
+            }
+        }
+        // Looking the poll up by its sender is what keeps anyone else from ending it.
+        if let Some(ts) = message
+            .poll_terminate
+            .as_ref()
+            .and_then(|t| t.target_sent_timestamp)
+            && let Some(target) = dao.message_by(ts as i64, sender_id)?
+            && target.thread_id == thread
+        {
+            file_poll_end(dao, &self.labels.get(), &target, sent_at, now)?;
+        }
         if let Some(reaction) = message.reaction.as_ref()
             && let Some(author) = parse_service_id(
                 reaction.target_author_aci.as_deref(),
                 reaction.target_author_aci_binary.as_deref(),
             )
         {
-            let author_str = author.service_id_string();
-            let author_id = if author_str == self.self_aci {
-                Some(None)
-            } else {
-                dao.recipient_by_aci(&author_str)?.map(|r| Some(r.id))
-            };
+            let author_id = self.message_author(dao, &author.service_id_string())?;
             if let (Some(author_id), Some(ts)) = (author_id, reaction.target_sent_timestamp)
                 && let Some(target) = dao.message_by(ts as i64, author_id)?
             {
@@ -452,11 +495,7 @@ impl EnvelopeProcessor {
             dao.delete_message(target.id)?;
             clean_up_orphans(dao)?;
             let snip = match dao.last_message(target.thread_id)? {
-                Some(last) => make_snippet_count(
-                    &self.labels.get(),
-                    last.body.as_deref(),
-                    last.attachment_count,
-                ),
+                Some(last) => stored_snippet(dao, &self.labels.get(), &last)?,
                 None => String::new(),
             };
             dao.set_snippet(target.thread_id, Some(&snip))?;
@@ -464,6 +503,19 @@ impl EnvelopeProcessor {
             dao.set_thread_unread(target.thread_id, unread)?;
         }
         Ok(())
+    }
+
+    /// The `senderId` of messages written by `aci`: inner `None` for our own, outer `None` for
+    /// someone we have never seen.
+    fn message_author(
+        &self,
+        dao: &ChatDao<'_>,
+        aci: &str,
+    ) -> still_store::Result<Option<Option<i64>>> {
+        if aci == self.self_aci {
+            return Ok(Some(None));
+        }
+        Ok(dao.recipient_by_aci(aci)?.map(|r| Some(r.id)))
     }
 
     fn apply_edit(
@@ -572,6 +624,9 @@ impl EnvelopeProcessor {
         dao: &ChatDao<'_>,
         message: &DataMessage,
     ) -> still_store::Result<Option<String>> {
+        if let Some(poll) = poll_of(message) {
+            return Ok(Some(poll.question));
+        }
         let labels = self.labels.get();
         let mut body = message.body.clone();
         if let Some(ref mut text) = body {
@@ -739,7 +794,12 @@ impl EnvelopeProcessor {
             })?;
         }
 
-        let snip = make_snippet(body, message_kind_label(&self.labels.get(), message));
+        if let Some(mut poll) = poll_of(message) {
+            poll.message_id = id;
+            dao.insert_poll(&poll)?;
+        }
+
+        let snip = message_snippet(&labels, message, body);
         dao.touch_thread(thread, sent_at, Some(&snip), unread_delta)?;
         Ok(Some(id))
     }
@@ -883,6 +943,7 @@ fn apply_timer(
 
 fn clean_up_orphans(dao: &ChatDao<'_>) -> still_store::Result<()> {
     dao.delete_orphan_reactions()?;
+    dao.delete_orphan_polls()?;
     for path in dao.orphan_attachment_paths()? {
         let _ = std::fs::remove_file(path);
     }
@@ -928,6 +989,8 @@ fn insert_event(
 fn is_displayable(message: &DataMessage, body: Option<&str>) -> bool {
     message.reaction.is_none()
         && message.delete.is_none()
+        && message.poll_vote.is_none()
+        && message.poll_terminate.is_none()
         && (body.is_some_and(|b| !b.trim().is_empty())
             || !message.attachments.is_empty()
             || message.sticker.as_ref().is_some_and(|s| s.data.is_some()))
@@ -975,6 +1038,74 @@ fn message_kind_label<'a>(labels: &'a Labels, message: &DataMessage) -> Option<&
     } else {
         Some(&labels.file)
     }
+}
+
+/// The poll a message carries; `None` for one without a question or options.
+fn poll_of(message: &DataMessage) -> Option<PollRow> {
+    let create = message.poll_create.as_ref()?;
+    let question = create
+        .question
+        .as_deref()
+        .filter(|q| !q.trim().is_empty())?;
+    if create.options.is_empty() {
+        return None;
+    }
+    Some(PollRow {
+        message_id: 0,
+        question: question.to_owned(),
+        allow_multiple: create.allow_multiple == Some(true),
+        ended: false,
+        options: create.options.clone(),
+        votes: Vec::new(),
+    })
+}
+
+/// Marks a poll as ended and says so in the conversation, once.
+fn file_poll_end(
+    dao: &ChatDao<'_>,
+    labels: &Labels,
+    target: &MessageRow,
+    sent_at: i64,
+    now: i64,
+) -> still_store::Result<()> {
+    let Some(poll) = dao.poll(target.id)?.filter(|p| !p.ended) else {
+        return Ok(());
+    };
+    dao.end_poll(target.id)?;
+    let text = fill(&labels.poll_ended, &poll.question);
+    insert_event(
+        dao,
+        target.thread_id,
+        target.sender_id,
+        sent_at,
+        now,
+        &text,
+        false,
+    )?;
+    Ok(())
+}
+
+pub(crate) fn poll_snippet(labels: &Labels, question: &str) -> String {
+    make_snippet(Some(&fill(&labels.poll_question, question)), None)
+}
+
+fn message_snippet(labels: &Labels, message: &DataMessage, body: Option<&str>) -> String {
+    match poll_of(message) {
+        Some(poll) => poll_snippet(labels, &poll.question),
+        None => make_snippet(body, message_kind_label(labels, message)),
+    }
+}
+
+/// The preview line for a message that is already stored.
+pub(crate) fn stored_snippet(
+    dao: &ChatDao<'_>,
+    labels: &Labels,
+    message: &MessageRow,
+) -> still_store::Result<String> {
+    Ok(match dao.poll(message.id)? {
+        Some(poll) => poll_snippet(labels, &poll.question),
+        None => make_snippet_count(labels, message.body.as_deref(), message.attachment_count),
+    })
 }
 
 fn make_snippet(body: Option<&str>, kind: Option<&str>) -> String {
@@ -1123,6 +1254,197 @@ mod tests {
                 apply_timer(&dao, tid, &fresh, false)?;
                 assert_eq!(dao.thread(tid)?.unwrap().expire_timer, 86_400);
                 assert_eq!(dao.recipient(rid)?.unwrap().expire_timer_version, 4);
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        cleanup(&path);
+    }
+
+    const SELF: &str = "11111111-1111-1111-1111-111111111111";
+    const ALICE: &str = "22222222-2222-2222-2222-222222222222";
+    const BOB: &str = "33333333-3333-3333-3333-333333333333";
+
+    fn in_group(at: u64, message: DataMessage) -> DataMessage {
+        DataMessage {
+            timestamp: Some(at),
+            group_v2: Some(GroupContextV2 {
+                master_key: Some(vec![7; 32]),
+                ..Default::default()
+            }),
+            ..message
+        }
+    }
+
+    fn received(message: DataMessage) -> Content {
+        Content {
+            content: Some(content::Content::DataMessage(message)),
+            ..Default::default()
+        }
+    }
+
+    fn vote(at: u64, target: u64, positions: &[u32], count: u32) -> DataMessage {
+        let author = parse_service_id(Some(ALICE), None).unwrap();
+        in_group(
+            at,
+            DataMessage {
+                poll_vote: Some(data_message::PollVote {
+                    target_author_aci_binary: Some(author.service_id_binary()),
+                    target_sent_timestamp: Some(target),
+                    option_indexes: positions.to_vec(),
+                    vote_count: Some(count),
+                }),
+                ..Default::default()
+            },
+        )
+    }
+
+    fn end(at: u64, target: u64) -> DataMessage {
+        in_group(
+            at,
+            DataMessage {
+                poll_terminate: Some(data_message::PollTerminate {
+                    target_sent_timestamp: Some(target),
+                }),
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn group_poll_takes_votes_until_its_author_ends_it() {
+        let (store, path) = temp_store("poll");
+        let proc = EnvelopeProcessor::new(
+            store.clone(),
+            SELF.into(),
+            Arc::new(TestSink),
+            Arc::default(),
+        );
+        let create = in_group(
+            1000,
+            DataMessage {
+                body: Some("When?".into()),
+                poll_create: Some(data_message::PollCreate {
+                    question: Some("When?".into()),
+                    allow_multiple: Some(false),
+                    options: vec!["Friday".into(), "Saturday".into()],
+                }),
+                ..Default::default()
+            },
+        );
+        let new = proc
+            .process(&received(create), ALICE, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(new.body, "Poll: When?");
+        let poll = || {
+            store
+                .with_conn(|c| ChatDao::new(c).poll(new.message_id))
+                .unwrap()
+        };
+        let chosen = |voter_id: i64| {
+            poll()
+                .unwrap()
+                .votes
+                .into_iter()
+                .find(|v| v.voter_id == voter_id)
+                .map(|v| v.positions)
+        };
+
+        let from = |aci: &str, message: DataMessage| {
+            let filed = proc.process(&received(message), aci, None).unwrap();
+            assert!(filed.is_none(), "votes and endings raise no notification");
+        };
+        from(BOB, vote(1001, 1000, &[1], 1));
+        let bob = store
+            .with_conn(|c| ChatDao::new(c).recipient_by_aci(BOB))
+            .unwrap()
+            .unwrap()
+            .id;
+        assert_eq!(chosen(bob), Some(vec![1]));
+        from(BOB, vote(1003, 1000, &[0], 3));
+        from(BOB, vote(1002, 1000, &[1], 2)); // older, arrived late
+        from(BOB, vote(1004, 1000, &[0, 1], 4)); // two choices where one is allowed
+        from(BOB, vote(1005, 1000, &[2], 5)); // no such option
+        assert_eq!(chosen(bob), Some(vec![0]));
+        from(BOB, vote(1006, 1000, &[], 6));
+        assert_eq!(chosen(bob), Some(vec![]));
+
+        // Voted on the phone, so it reaches this device as a transcript.
+        let transcript = Content {
+            content: Some(content::Content::SyncMessage(
+                still_signal::proto::signalservice::SyncMessage {
+                    content: Some(sync_message::Content::Sent(sync_message::Sent {
+                        timestamp: Some(1007),
+                        message: Some(vote(1007, 1000, &[1], 1)),
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        };
+        proc.process(&transcript, SELF, None).unwrap();
+        assert_eq!(poll().unwrap().own_vote().unwrap().positions, [1]);
+
+        from(BOB, end(1008, 1000));
+        assert!(!poll().unwrap().ended, "only its author may end a poll");
+        from(ALICE, end(1009, 1000));
+        assert!(poll().unwrap().ended);
+        from(BOB, vote(1010, 1000, &[1], 7));
+        assert_eq!(chosen(bob), Some(vec![]));
+
+        let (thread, last) = store
+            .with_conn(|c| {
+                let dao = ChatDao::new(c);
+                let thread = dao.thread(new.thread_id)?.unwrap();
+                let last = dao.last_message(new.thread_id)?.unwrap();
+                Ok((thread, last))
+            })
+            .unwrap();
+        assert_eq!(thread.snippet.as_deref(), Some("Poll ended: When?"));
+        assert_eq!(last.kind, MESSAGE_KIND_EVENT);
+
+        // With the event gone the poll is the last message again.
+        proc.delete_locally(last.id).unwrap();
+        let thread = store
+            .with_conn(|c| ChatDao::new(c).thread(new.thread_id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(thread.snippet.as_deref(), Some("Poll: When?"));
+
+        proc.delete_locally(new.message_id).unwrap();
+        assert_eq!(poll(), None);
+        drop(proc);
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_vote_that_was_not_sent_is_put_back_unless_a_newer_one_exists() {
+        let (store, path) = temp_store("poll_undo");
+        store
+            .transaction(|conn| {
+                let dao = ChatDao::new(conn);
+                dao.insert_poll(&PollRow {
+                    message_id: 1,
+                    question: "When?".into(),
+                    allow_multiple: true,
+                    ended: false,
+                    options: vec!["a".into(), "b".into()],
+                    votes: Vec::new(),
+                })?;
+                let own = |count, positions: &[u32]| PollVoteRow {
+                    voter_id: 0,
+                    vote_count: count,
+                    positions: positions.to_vec(),
+                };
+                dao.put_poll_vote(1, &own(1, &[0]))?;
+                dao.put_poll_vote(1, &own(2, &[0, 1]))?;
+                dao.undo_own_poll_vote(1, 1, &[])?;
+                assert_eq!(dao.poll(1)?.unwrap().own_vote(), Some(&own(2, &[0, 1])));
+                dao.undo_own_poll_vote(1, 2, &[0])?;
+                assert_eq!(dao.poll(1)?.unwrap().own_vote(), Some(&own(2, &[0])));
                 Ok(())
             })
             .unwrap();

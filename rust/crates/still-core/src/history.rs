@@ -27,12 +27,14 @@ use still_store::StillStore;
 use still_store::account::{AccountDao, keys};
 use still_store::chats::{
     ChatDao, MESSAGE_KIND_NORMAL, MESSAGE_STATUS_DELIVERED, MESSAGE_STATUS_FAILED,
-    MESSAGE_STATUS_READ, MESSAGE_STATUS_SENT, MessageRow, RecipientRow, ThreadRow,
+    MESSAGE_STATUS_READ, MESSAGE_STATUS_SENT, MessageRow, PollRow, PollVoteRow, RecipientRow,
+    ThreadRow,
 };
 use tokio::sync::watch;
 
 use crate::Result;
 use crate::labels::{Labels, fill};
+use crate::processor::poll_snippet;
 use crate::receive::ReceiveLoop;
 
 const MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
@@ -596,7 +598,10 @@ fn import_chat_item(
     };
 
     let standard = i.message(11);
-    let body = if let Some(std_msg) = standard.as_ref() {
+    let poll = i.message(20).and_then(|p| backup_poll(&p, recipients));
+    let body = if let Some(poll) = poll.as_ref() {
+        Some(poll.question.clone())
+    } else if let Some(std_msg) = standard.as_ref() {
         let text = std_msg
             .message(2)
             .and_then(|t| render_backup_text(dao, self_aci, &t, labels));
@@ -703,16 +708,65 @@ fn import_chat_item(
         }
     }
 
+    let snippet = match poll {
+        Some(mut poll) => {
+            poll.message_id = msg_id;
+            dao.insert_poll(&poll)?;
+            poll_snippet(labels, &poll.question)
+        }
+        None => body.chars().take(120).collect(),
+    };
     let current_last = dao
         .thread(thread_id)?
         .map(|t| t.last_message_at)
         .unwrap_or(0);
     if sent_at > current_last {
-        let snippet: String = body.chars().take(120).collect();
         dao.touch_thread(thread_id, sent_at, Some(&snippet), 0)?;
     }
 
     Ok(true)
+}
+
+/// A poll with its votes; `None` when the question or the options are missing.
+fn backup_poll(p: &RawProto, recipients: &HashMap<u64, Target>) -> Option<PollRow> {
+    let question = p.string(1).filter(|q| !q.trim().is_empty())?;
+    let mut options = Vec::new();
+    let mut votes: Vec<PollVoteRow> = Vec::new();
+    for (option, position) in p.messages(3).iter().zip(0u32..) {
+        options.push(option.string(1).unwrap_or_default());
+        for vote in option.messages(2) {
+            let Some(voter) = vote.u64(1).and_then(|rid| recipients.get(&rid)) else {
+                continue;
+            };
+            let Some(voter_id) = (if voter.is_self {
+                Some(0)
+            } else {
+                voter.recipient_id
+            }) else {
+                continue;
+            };
+            let vote_count = vote.u64(2).unwrap_or(0) as u32;
+            match votes.iter_mut().find(|v| v.voter_id == voter_id) {
+                Some(known) => {
+                    known.positions.push(position);
+                    known.vote_count = known.vote_count.max(vote_count);
+                }
+                None => votes.push(PollVoteRow {
+                    voter_id,
+                    vote_count,
+                    positions: vec![position],
+                }),
+            }
+        }
+    }
+    (!options.is_empty()).then(|| PollRow {
+        message_id: 0,
+        question,
+        allow_multiple: p.u64(2) == Some(1),
+        ended: p.u64(4) == Some(1),
+        options,
+        votes,
+    })
 }
 
 fn resolve_outgoing_status(out: &RawProto) -> i32 {

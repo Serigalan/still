@@ -66,6 +66,9 @@ object Icons {
     val More = lineIcon("More") { listOf(5f, 12f, 19f).forEach { circle(it, 12f, 2f) } }
     val Send = lineIcon("Send") { moveTo(3f, 4f); lineTo(21f, 12f); lineTo(3f, 20f); lineTo(6f, 12f); close(); moveTo(6f, 12f); lineTo(13f, 12f) }
     val Plus = lineIcon("New") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
+    val PlusCircle = lineIcon("Attach") { circle(12f, 12f, 9.25f); moveTo(12f, 7.75f); lineTo(12f, 16.25f); moveTo(7.75f, 12f); lineTo(16.25f, 12f) }
+    val Choice = lineIcon("Not selected") { circle(12f, 12f, 9.25f) }
+    val Chosen = lineIcon("Selected") { circle(12f, 12f, 9.25f); moveTo(7.5f, 12.25f); lineTo(10.75f, 15.5f); lineTo(16.5f, 8.75f) }
     val Chevron = lineIcon("Open") { moveTo(9f, 5f); lineTo(16f, 12f); lineTo(9f, 19f) }
     val HideKeyboard = lineIcon("Hide keyboard") { moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f) }
     val Close = lineIcon("Close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }

@@ -102,9 +102,16 @@ data class ChatMessage(
     /** The emoji people reacted with, space separated. */
     val reactions: String? = null,
     val attachments: List<ChatAttachment> = emptyList(),
+    /** Set on a poll, whose question is the [body]. */
+    val poll: ChatPoll? = null,
     /** A line of news in the timeline (a missed call, a group change), not something anyone wrote. */
     val isEvent: Boolean = false,
 )
+
+/** One option of a poll; [chosen] is whether this account voted for it. */
+data class PollOption(val text: String, val votes: Int, val chosen: Boolean)
+
+data class ChatPoll(val options: List<PollOption>, val allowMultiple: Boolean, val ended: Boolean)
 
 enum class AttachmentKind { Photo, Voice, File }
 
@@ -313,6 +320,7 @@ class SignalClient private constructor(private val context: Context) {
         poll = context.getString(R.string.label_poll),
         pollUnsupported = context.getString(R.string.label_poll_unsupported),
         pollQuestion = context.getString(R.string.label_poll_question, "{}"),
+        pollEnded = context.getString(R.string.label_poll_ended, "{}"),
         voiceCall = context.getString(R.string.label_voice_call),
         videoCall = context.getString(R.string.label_video_call),
         groupUpdated = context.getString(R.string.label_group_updated),
@@ -697,6 +705,21 @@ class SignalClient private constructor(private val context: Context) {
         scope.launch(Dispatchers.IO) { core().sendText(threadId, text, replyTo) }
     }
 
+    /** Queues a poll. [options] holds 2 to 10 entries; they and the question may be 100 characters long. */
+    fun enqueuePoll(threadId: Long, question: String, options: List<String>, allowMultiple: Boolean) {
+        scope.launch(Dispatchers.IO) { core().sendPoll(threadId, question, options, allowMultiple) }
+    }
+
+    /** Votes for the option at [position], or takes that vote back. */
+    fun vote(messageId: Long, position: Int) {
+        scope.launch(Dispatchers.IO) { core().vote(messageId, position.toUInt()) }
+    }
+
+    /** Ends one of our own polls for everyone. */
+    fun endPoll(messageId: Long) {
+        scope.launch(Dispatchers.IO) { core().endPoll(messageId) }
+    }
+
     fun retry(messageId: Long, threadId: Long) {
         scope.launch(Dispatchers.IO) { core().retryMessage(messageId, threadId) }
     }
@@ -761,6 +784,9 @@ class SignalClient private constructor(private val context: Context) {
                 size = a.size,
                 contentType = a.contentType,
             )
+        },
+        poll = poll?.let { p ->
+            ChatPoll(p.options.map { PollOption(it.text, it.votes, it.chosen) }, p.allowMultiple, p.ended)
         },
         isEvent = isEvent,
     )

@@ -31,6 +31,7 @@
     <string name="label_poll">Umfrage</string>
     <string name="label_poll_unsupported">Umfrage. In Signal öffnen.</string>
     <string name="label_poll_question">Umfrage: %1$s</string>
+    <string name="label_poll_ended">Umfrage beendet: %1$s</string>
     <string name="label_voice_call">Sprachanruf</string>
     <string name="label_video_call">Videoanruf</string>
     <string name="label_group_updated">Gruppe aktualisiert</string>
