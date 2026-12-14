@@ -442,15 +442,21 @@ struct GroupCredentialEntry {
     credential: String,
 }
 
-/// Fetches daily ZK group auth credentials (`GET /v1/certificate/group/v2`) keyed by `redemption_time`.
+/// Builds the `GET /v1/certificate/auth/group` path for a 7-day redemption window starting at
+/// `today_redemption_secs` (matches Signal-Android `GroupsV2ApiHelper.getCredentials`).
+pub fn group_auth_credentials_path(today_redemption_secs: u64) -> String {
+    let end = today_redemption_secs + 6 * 86_400;
+    format!(
+        "/v1/certificate/auth/group?redemptionStartSeconds={today_redemption_secs}&redemptionEndSeconds={end}&v101=true"
+    )
+}
+
+/// Fetches daily ZK group auth credentials (`GET /v1/certificate/auth/group`) keyed by `redemption_time`.
 pub async fn fetch_group_auth_credentials(
     auth_ws: &ChatConnection,
     today_redemption_secs: u64,
 ) -> Result<HashMap<u64, AuthCredentialWithPniResponse>> {
-    let end = today_redemption_secs + 6 * 86_400;
-    let path = format!(
-        "/v1/certificate/group/v2?redemptionStartSeconds={today_redemption_secs}&redemptionEndSeconds={end}"
-    );
+    let path = group_auth_credentials_path(today_redemption_secs);
     let reply = SignalTransport::ws_request(
         auth_ws,
         Method::GET,
@@ -460,7 +466,7 @@ pub async fn fetch_group_auth_credentials(
         Duration::from_secs(20),
     )
     .await?
-    .ensure_success("/v1/certificate/group/v2")?;
+    .ensure_success("/v1/certificate/auth/group")?;
 
     let parsed: GroupCredentialsResponse = serde_json::from_slice(&reply.body)
         .map_err(|e| SignalError::Transport(format!("parse group credentials: {e}")))?;
@@ -479,7 +485,8 @@ pub async fn fetch_group_auth_credentials(
 /// Builds a `Basic` Authorization header for Signal's Groups v2 server using `zkgroup`.
 pub fn build_groups_v2_auth_header(
     aci: Aci,
-    pni: Pni,
+    pni: Option<Pni>,
+    auth_credential_salt: Option<&[u8]>,
     redemption_time_secs: u64,
     group_params: &GroupSecretParams,
     credential_response: &AuthCredentialWithPniResponse,
@@ -489,14 +496,23 @@ pub fn build_groups_v2_auth_header(
     let mut randomness = [0u8; 32];
     rand::RngCore::fill_bytes(&mut rng, &mut randomness);
 
-    let credential = credential_response
-        .clone()
-        .receive(
-            &server_params,
-            aci,
-            pni,
-            zkgroup::Timestamp::from_epoch_seconds(redemption_time_secs),
-        )
+    let redemption_time = zkgroup::Timestamp::from_epoch_seconds(redemption_time_secs);
+    let credential =
+        match (pni, auth_credential_salt) {
+            (Some(pni), _) => {
+                credential_response
+                    .clone()
+                    .receive(&server_params, aci, pni, redemption_time)
+            }
+            (None, Some(salt)) if !salt.is_empty() => credential_response
+                .clone()
+                .receive_without_pni(&server_params, aci, salt, redemption_time),
+            _ => {
+                return Err(SignalError::Config(
+                    "missing PNI and auth credential salt for group auth",
+                ));
+            }
+        }
         .map_err(|_| SignalError::Crypto("failed to verify group auth credential"))?;
     let presentation = credential.present(&server_params, group_params, randomness);
 
@@ -552,6 +568,31 @@ fn random_32() -> [u8; 32] {
     let mut buf = [0u8; 32];
     rand::RngCore::fill_bytes(&mut rand::rng(), &mut buf);
     buf
+}
+
+/// Encrypts a group attribute (title, timer) the way official clients do: the plaintext carries
+/// a 4-byte padding-length prefix, which `encrypt_blob` alone would leave out.
+fn encrypt_group_attribute(
+    params: &GroupSecretParams,
+    attribute: &gp::GroupAttributeBlob,
+) -> Vec<u8> {
+    params.encrypt_blob_with_padding(random_32(), &attribute.encode_to_vec(), 0)
+}
+
+/// Decrypts a group attribute written by an official client.
+///
+/// Still 0.2.0-0.2.3 wrote attributes without the padding prefix, so those are read as a fallback.
+/// The two cannot be confused: an unpadded attribute starts with a protobuf tag, which as a
+/// padding length always exceeds the blob.
+fn decrypt_group_attribute_blob(
+    params: &GroupSecretParams,
+    ciphertext: &[u8],
+) -> Option<gp::GroupAttributeBlob> {
+    let plaintext = params
+        .decrypt_blob_with_padding(ciphertext)
+        .or_else(|_| params.decrypt_blob(ciphertext))
+        .ok()?;
+    gp::GroupAttributeBlob::decode(plaintext.as_slice()).ok()
 }
 
 fn build_member_proto(
@@ -632,8 +673,8 @@ pub fn build_new_group(
 
     Ok(Group {
         public_key: zkgroup::serialize(&params.get_public_params()).to_vec(),
-        title: params.encrypt_blob(random_32(), &title_blob.encode_to_vec()),
-        disappearing_messages_timer: params.encrypt_blob(random_32(), &timer_blob.encode_to_vec()),
+        title: encrypt_group_attribute(params, &title_blob),
+        disappearing_messages_timer: encrypt_group_attribute(params, &timer_blob),
         access_control: Some(gp::AccessControl {
             attributes: gp::access_control::AccessRequired::Member as i32,
             members: gp::access_control::AccessRequired::Member as i32,
@@ -660,7 +701,7 @@ pub fn build_modify_title_actions(
     gp::group_change::Actions {
         version,
         modify_title: Some(gp::group_change::actions::ModifyTitleAction {
-            title: params.encrypt_blob(random_32(), &blob.encode_to_vec()),
+            title: encrypt_group_attribute(params, &blob),
         }),
         ..Default::default()
     }
@@ -679,7 +720,7 @@ pub fn build_modify_timer_actions(
         version,
         modify_disappearing_message_timer: Some(
             gp::group_change::actions::ModifyDisappearingMessageTimerAction {
-                timer: params.encrypt_blob(random_32(), &blob.encode_to_vec()),
+                timer: encrypt_group_attribute(params, &blob),
             },
         ),
         ..Default::default()
@@ -823,30 +864,33 @@ pub fn decrypt_group_proto(
     let title = if group.title.is_empty() {
         None
     } else {
-        params
-            .decrypt_blob(&group.title)
-            .ok()
-            .and_then(|blob| gp::GroupAttributeBlob::decode(blob.as_slice()).ok())
-            .and_then(|attr| match attr.content {
+        match decrypt_group_attribute_blob(&params, &group.title) {
+            Some(blob) => match blob.content {
                 Some(gp::group_attribute_blob::Content::Title(t)) if !t.trim().is_empty() => {
                     Some(t)
                 }
                 _ => None,
-            })
+            },
+            None => {
+                log::warn!("group title could not be decrypted");
+                None
+            }
+        }
     };
 
     let expire_timer_secs = if group.disappearing_messages_timer.is_empty() {
         0
     } else {
-        params
-            .decrypt_blob(&group.disappearing_messages_timer)
-            .ok()
-            .and_then(|blob| gp::GroupAttributeBlob::decode(blob.as_slice()).ok())
-            .and_then(|attr| match attr.content {
-                Some(gp::group_attribute_blob::Content::DisappearingMessagesDuration(d)) => Some(d),
-                _ => None,
-            })
-            .unwrap_or(0)
+        match decrypt_group_attribute_blob(&params, &group.disappearing_messages_timer) {
+            Some(blob) => match blob.content {
+                Some(gp::group_attribute_blob::Content::DisappearingMessagesDuration(d)) => d,
+                _ => 0,
+            },
+            None => {
+                log::warn!("group timer could not be decrypted");
+                0
+            }
+        }
     };
 
     let mut members = Vec::with_capacity(group.members.len());
@@ -893,7 +937,7 @@ pub fn group_id_b64_from_master_key(master_key: [u8; 32]) -> String {
     BASE64.encode(params.get_group_identifier())
 }
 
-/// Current UTC day rounded down to seconds (for `GET /v1/certificate/group/v2`).
+/// Current UTC day rounded down to seconds (for `GET /v1/certificate/auth/group`).
 pub fn today_redemption_seconds() -> u64 {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -981,9 +1025,12 @@ mod tests {
 
         let wire = Group {
             public_key: zkgroup::serialize(&params.get_public_params()).to_vec(),
-            title: params.encrypt_blob([1u8; 32], &title_blob.encode_to_vec()),
-            disappearing_messages_timer: params
-                .encrypt_blob([2u8; 32], &timer_blob.encode_to_vec()),
+            title: params.encrypt_blob_with_padding([1u8; 32], &title_blob.encode_to_vec(), 0),
+            disappearing_messages_timer: params.encrypt_blob_with_padding(
+                [2u8; 32],
+                &timer_blob.encode_to_vec(),
+                8,
+            ),
             version: 4,
             members: vec![gp::Member {
                 user_id: zkgroup::serialize(&enc_uid).to_vec(),
@@ -1010,6 +1057,30 @@ mod tests {
     }
 
     #[test]
+    fn group_attributes_written_without_padding_by_older_still_are_readable() {
+        let master_key = [0x78u8; 32];
+        let params = GroupSecretParams::derive_from_master_key(GroupMasterKey::new(master_key));
+        let title = gp::GroupAttributeBlob {
+            content: Some(gp::group_attribute_blob::Content::Title("Book club".into())),
+        };
+        for (secs, expected) in [(0, 0), (3600, 3600), (2_419_200, 2_419_200)] {
+            let timer = gp::GroupAttributeBlob {
+                content: Some(
+                    gp::group_attribute_blob::Content::DisappearingMessagesDuration(secs),
+                ),
+            };
+            let wire = Group {
+                title: params.encrypt_blob([1u8; 32], &title.encode_to_vec()),
+                disappearing_messages_timer: params.encrypt_blob([2u8; 32], &timer.encode_to_vec()),
+                ..Default::default()
+            };
+            let dec = decrypt_group_proto(master_key, &wire).unwrap();
+            assert_eq!(dec.title.as_deref(), Some("Book club"));
+            assert_eq!(dec.expire_timer_secs, expected);
+        }
+    }
+
+    #[test]
     fn group_mutation_actions_and_contacts_stream_roundtrip() {
         let master_key = [0x91u8; 32];
         let params = GroupSecretParams::derive_from_master_key(GroupMasterKey::new(master_key));
@@ -1017,7 +1088,7 @@ mod tests {
         let title_act = build_modify_title_actions(&params, 5, "Walkers");
         assert_eq!(title_act.version, 5);
         let raw_title = params
-            .decrypt_blob(&title_act.modify_title.unwrap().title)
+            .decrypt_blob_with_padding(&title_act.modify_title.unwrap().title)
             .unwrap();
         let attr = gp::GroupAttributeBlob::decode(raw_title.as_slice()).unwrap();
         assert_eq!(
@@ -1027,7 +1098,7 @@ mod tests {
 
         let timer_act = build_modify_timer_actions(&params, 6, 86_400);
         let raw_timer = params
-            .decrypt_blob(&timer_act.modify_disappearing_message_timer.unwrap().timer)
+            .decrypt_blob_with_padding(&timer_act.modify_disappearing_message_timer.unwrap().timer)
             .unwrap();
         let attr = gp::GroupAttributeBlob::decode(raw_timer.as_slice()).unwrap();
         assert_eq!(
@@ -1073,5 +1144,32 @@ mod tests {
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].name.as_deref(), Some("Alice"));
         assert_eq!(parsed[1].name.as_deref(), Some("Bob"));
+    }
+
+    #[test]
+    fn group_auth_endpoint_path_and_response_schema_match_signal_server() {
+        let start = 1_765_670_400u64;
+        let path = group_auth_credentials_path(start);
+        assert_eq!(
+            path,
+            format!(
+                "/v1/certificate/auth/group?redemptionStartSeconds={start}&redemptionEndSeconds={}&v101=true",
+                start + 6 * 86_400
+            )
+        );
+
+        let server_json = serde_json::json!({
+            "credentials": [
+                { "credential": "AQID", "redemptionTime": start }
+            ],
+            "callLinkAuthCredentials": [
+                { "credential": "BAUG", "redemptionTime": start }
+            ],
+            "pni": "11111111-2222-3333-4444-555555555555"
+        });
+        let parsed: GroupCredentialsResponse = serde_json::from_value(server_json).unwrap();
+        assert_eq!(parsed.credentials.len(), 1);
+        assert_eq!(parsed.credentials[0].redemption_time, start);
+        assert_eq!(parsed.credentials[0].credential, "AQID");
     }
 }
