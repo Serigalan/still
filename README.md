@@ -50,7 +50,7 @@ It looks and behaves like Mudita's own Messages app: white screen, no animation,
 ## What it does not do
 
 - Video calls, group calls, stories, payments
-- Media in transferred history (old photos show as the word "Photo")
+- Older media in transferred history (a photo Signal no longer offers shows as the word "Photo")
 - Edit your profile name or photo
 - Keep Signal's encrypted cloud copy of your contacts and settings up to date
 - Run on anything but the Kompakt. It may work on other Android 12+ phones, but nothing else
@@ -102,8 +102,8 @@ have none, create it in the official Signal app first.
      90 seconds; tap **New code** just before you take the photo to get the full time.
 4. Choose **Transfer message history** if you want your old conversations.
 
-Still restarts, connects, and fills in your conversations. Old photos and files are not part
-of the transfer.
+Still restarts, connects, and fills in your conversations. Recent photos and files
+come along if your main device offers them; older ones show as a placeholder.
 
 If you have a computer with adb to hand, `tools/show-link-code.sh` reads the code from the
 phone and shows it in your browser instead. It needs Java and this project built once.
