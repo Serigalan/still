@@ -31,6 +31,7 @@
     <string name="label_poll">Poll</string>
     <string name="label_poll_unsupported">Poll. Open it in Signal.</string>
     <string name="label_poll_question">Poll: %1$s</string>
+    <string name="label_poll_ended">Poll ended: %1$s</string>
     <string name="label_voice_call">Voice call</string>
     <string name="label_video_call">Video call</string>
     <string name="label_group_updated">Group updated</string>

@@ -151,6 +151,7 @@ pub struct FfiLabels {
     pub poll: String,
     pub poll_unsupported: String,
     pub poll_question: String,
+    pub poll_ended: String,
     pub voice_call: String,
     pub video_call: String,
     pub group_updated: String,
@@ -223,6 +224,22 @@ pub struct FfiChatAttachment {
 
 #[data]
 #[derive(Clone, Debug)]
+pub struct FfiPollOption {
+    pub text: String,
+    pub votes: i32,
+    pub chosen: bool,
+}
+
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiPoll {
+    pub allow_multiple: bool,
+    pub ended: bool,
+    pub options: Vec<FfiPollOption>,
+}
+
+#[data]
+#[derive(Clone, Debug)]
 pub struct FfiChatMessage {
     pub id: i64,
     pub outgoing: bool,
@@ -234,6 +251,7 @@ pub struct FfiChatMessage {
     pub quote: Option<String>,
     pub reactions: Option<String>,
     pub attachments: Vec<FfiChatAttachment>,
+    pub poll: Option<FfiPoll>,
     pub is_event: bool,
 }
 
@@ -554,6 +572,7 @@ impl StillCore {
             poll: labels.poll,
             poll_unsupported: labels.poll_unsupported,
             poll_question: labels.poll_question,
+            poll_ended: labels.poll_ended,
             voice_call: labels.voice_call,
             video_call: labels.video_call,
             group_updated: labels.group_updated,
@@ -757,6 +776,27 @@ impl StillCore {
 
     pub fn mark_read(&self, thread_id: i64) -> Result<(), StillFfiError> {
         self.inner.mark_read(thread_id).map_err(to_ffi_err)
+    }
+
+    pub fn send_poll(
+        &self,
+        thread_id: i64,
+        question: String,
+        options: Vec<String>,
+        allow_multiple: bool,
+    ) -> Result<(), StillFfiError> {
+        self.inner
+            .send_poll(thread_id, &question, &options, allow_multiple)
+            .map_err(to_ffi_err)
+    }
+
+    /// Chooses the option at `position`, or drops it if it was chosen.
+    pub fn vote(&self, message_id: i64, position: u32) {
+        self.inner.vote(message_id, position);
+    }
+
+    pub fn end_poll(&self, message_id: i64) {
+        self.inner.end_poll(message_id);
     }
 
     pub fn react(&self, message_id: i64, emoji: String) {
@@ -1076,6 +1116,19 @@ fn map_chat_message(m: still_core::engine::ChatMessage) -> FfiChatMessage {
                 content_type: a.content_type,
             })
             .collect(),
+        poll: m.poll.map(|p| FfiPoll {
+            allow_multiple: p.allow_multiple,
+            ended: p.ended,
+            options: p
+                .options
+                .into_iter()
+                .map(|o| FfiPollOption {
+                    text: o.text,
+                    votes: o.votes,
+                    chosen: o.chosen,
+                })
+                .collect(),
+        }),
         is_event: m.is_event,
     }
 }

@@ -48,6 +48,8 @@ labels! {
     poll_unsupported = "Poll. Open it in Signal.",
     /// Template: the question.
     poll_question = "Poll: {}",
+    /// Template: the question.
+    poll_ended = "Poll ended: {}",
     voice_call = "Voice call",
     video_call = "Video call",
     group_updated = "Group updated",

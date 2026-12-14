@@ -20,7 +20,7 @@ use still_signal::env::LIBRARIES_UPDATED;
 use still_signal::proto::signalservice::{CallMessage, call_message};
 use still_signal::transport::SignalTransport;
 use still_store::account::{AccountDao, keys};
-use still_store::chats::{AttachmentRow, ChatDao, ThreadListRow};
+use still_store::chats::{AttachmentRow, ChatDao, MessageRow, PollRow, ThreadListRow, ThreadRow};
 use still_store::{
     AccountKind, DB_KEY_LEN, StillStore, is_plaintext_sqlite, migrate_plaintext_to_encrypted,
 };
@@ -42,7 +42,7 @@ use crate::platform::{
     ConnectionState, EventSink, IncomingCallSignaling, LinkState, NewMessage, PlatformPower,
 };
 use crate::prekeys::PreKeyManager;
-use crate::processor::EnvelopeProcessor;
+use crate::processor::{EnvelopeProcessor, stored_snippet};
 use crate::receive::ReceiveLoop;
 use crate::registration;
 use crate::sender::SendQueue;
@@ -141,6 +141,22 @@ pub struct ChatAttachment {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatPollOption {
+    pub text: String,
+    pub votes: i32,
+    /// Whether this account chose it.
+    pub chosen: bool,
+}
+
+/// A poll; the question is the body of its message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatPoll {
+    pub allow_multiple: bool,
+    pub ended: bool,
+    pub options: Vec<ChatPollOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage {
     pub id: i64,
     pub outgoing: bool,
@@ -153,6 +169,7 @@ pub struct ChatMessage {
     pub quote: Option<String>,
     pub reactions: Option<String>,
     pub attachments: Vec<ChatAttachment>,
+    pub poll: Option<ChatPoll>,
     pub is_event: bool,
 }
 
@@ -571,16 +588,10 @@ impl StillEngine {
                         let _ = store.transaction(|conn| {
                             let dao = ChatDao::new(conn);
                             for tid in &expired_threads {
-                                let last = dao.last_message(*tid)?;
-                                let snippet = last.as_ref().and_then(|m| {
-                                    m.body
-                                        .as_deref()
-                                        .map(|b| b.chars().take(120).collect::<String>())
-                                        .or_else(|| {
-                                            (m.attachment_count > 0)
-                                                .then(|| labels.get().attachment.clone())
-                                        })
-                                });
+                                let snippet = match dao.last_message(*tid)? {
+                                    Some(m) => Some(stored_snippet(&dao, &labels.get(), &m)?),
+                                    None => None,
+                                };
                                 dao.set_snippet(*tid, snippet.as_deref())?;
                             }
                             Ok(())
@@ -778,13 +789,16 @@ impl StillEngine {
 
     pub fn messages(&self, thread_id: i64, limit: i32) -> Result<Vec<ChatMessage>> {
         let labels = self.labels.get();
-        let (self_aci, rows, files) = self.store.with_conn(|conn| {
+        let (self_aci, rows, files, polls) = self.store.with_conn(|conn| {
             let aci = AccountDao::new(conn).aci()?;
             let dao = ChatDao::new(conn);
             let rows = dao.messages(thread_id, limit.max(1) as i64)?;
             let files = dao.attachments_for_thread(thread_id)?;
-            Ok((aci, rows, files))
+            let polls = dao.polls_for_thread(thread_id)?;
+            Ok((aci, rows, files, polls))
         })?;
+        let mut polls: std::collections::HashMap<i64, ChatPoll> =
+            polls.iter().map(|p| (p.message_id, map_poll(p))).collect();
 
         let mut by_msg: std::collections::HashMap<i64, Vec<ChatAttachment>> =
             std::collections::HashMap::new();
@@ -849,6 +863,7 @@ impl StillEngine {
                     quote,
                     reactions: row.reactions,
                     attachments,
+                    poll: polls.remove(&row.id),
                     is_event: row.kind == 1,
                 }
             })
@@ -943,6 +958,7 @@ impl StillEngine {
                 quote,
                 reactions,
                 attachments,
+                poll: dao.poll(message_id)?.as_ref().map(map_poll),
                 is_event: row.kind == 1,
             }))
         })?;
@@ -1050,7 +1066,43 @@ impl StillEngine {
 
     pub fn send_text(&self, thread_id: i64, text: &str, reply_to: Option<i64>) -> Result<()> {
         self.processor_or_adhoc()?
-            .outgoing(thread_id, Some(text), reply_to, None)?;
+            .outgoing(thread_id, Some(text), reply_to, None, None)?;
+        if let Some(sess) = self.running_session() {
+            sess.expiry_notify.notify_one();
+            sess.send_notify.notify_one();
+        }
+        self.events.on_data_changed();
+        Ok(())
+    }
+
+    /// Queues a poll. Signal drops one outside its limits, so those are checked here.
+    pub fn send_poll(
+        &self,
+        thread_id: i64,
+        question: &str,
+        options: &[String],
+        allow_multiple: bool,
+    ) -> Result<()> {
+        const MAX_CHARS: usize = 100;
+        let valid =
+            |text: &str| !text.trim().is_empty() && text.trim().encode_utf16().count() <= MAX_CHARS;
+        if !valid(question)
+            || !(2..=10).contains(&options.len())
+            || !options.iter().all(|o| valid(o))
+        {
+            return Err(SignalError::Config("poll is outside Signal's limits").into());
+        }
+        let question = question.trim();
+        let poll = PollRow {
+            message_id: 0,
+            question: question.to_owned(),
+            allow_multiple,
+            ended: false,
+            options: options.iter().map(|o| o.trim().to_owned()).collect(),
+            votes: Vec::new(),
+        };
+        self.processor_or_adhoc()?
+            .outgoing(thread_id, Some(question), None, None, Some(poll))?;
         if let Some(sess) = self.running_session() {
             sess.expiry_notify.notify_one();
             sess.send_notify.notify_one();
@@ -1103,6 +1155,7 @@ impl StillEngine {
                 voice_note,
                 local_path: Some(vault_path.to_string_lossy().into_owned()),
             }),
+            None,
         );
         if let Err(err) = commit {
             let _ = std::fs::remove_file(&vault_path);
@@ -1190,24 +1243,73 @@ impl StillEngine {
         });
     }
 
+    /// Chooses one option of a poll, or drops it if it was chosen.
+    pub fn vote(&self, message_id: i64, position: u32) {
+        let Some(sess) = self.running_session() else {
+            return;
+        };
+        let transport = Arc::clone(&self.transport);
+        let events = Arc::clone(&self.events);
+        self.runtime.spawn(async move {
+            if let Some(auth_ws) = sess.receive_loop.active_connection().await {
+                let unauth = get_or_connect_unauth(&transport, &sess.unauth_ws).await;
+                let _ = sess
+                    .send_queue
+                    .vote(&auth_ws, unauth.as_deref(), message_id, position, || {
+                        events.on_data_changed()
+                    })
+                    .await;
+                events.on_data_changed();
+            }
+        });
+    }
+
+    /// Ends one of our own polls for everyone.
+    pub fn end_poll(&self, message_id: i64) {
+        let Some(sess) = self.running_session() else {
+            return;
+        };
+        let Some((msg, thread)) = self.own_message(message_id) else {
+            return;
+        };
+        let transport = Arc::clone(&self.transport);
+        let events = Arc::clone(&self.events);
+        self.runtime.spawn(async move {
+            if let Some(auth_ws) = sess.receive_loop.active_connection().await {
+                let unauth = get_or_connect_unauth(&transport, &sess.unauth_ws).await;
+                let at = now_millis();
+                if matches!(
+                    sess.send_queue
+                        .end_poll(&auth_ws, unauth.as_deref(), &thread, msg.sent_at, at)
+                        .await,
+                    Ok(true)
+                ) {
+                    let _ = sess.processor.end_poll_locally(message_id, at);
+                    events.on_data_changed();
+                }
+            }
+        });
+    }
+
+    /// A message this account wrote, with its conversation.
+    fn own_message(&self, message_id: i64) -> Option<(MessageRow, ThreadRow)> {
+        self.store
+            .with_conn(|conn| {
+                let dao = ChatDao::new(conn);
+                let Some(msg) = dao.message(message_id)?.filter(|m| m.sender_id.is_none()) else {
+                    return Ok(None);
+                };
+                Ok(dao.thread(msg.thread_id)?.map(|thread| (msg, thread)))
+            })
+            .ok()
+            .flatten()
+    }
+
     pub fn edit_message(&self, message_id: i64, text: &str) {
         let Some(sess) = self.running_session() else {
             return;
         };
-        let lookup = self.store.with_conn(|conn| {
-            let dao = ChatDao::new(conn);
-            let Some(msg) = dao.message(message_id)? else {
-                return Ok(None);
-            };
-            if msg.sender_id.is_some() {
-                return Ok(None);
-            }
-            let Some(thread) = dao.thread(msg.thread_id)? else {
-                return Ok(None);
-            };
-            Ok(Some((msg, thread)))
-        });
-        let Ok(Some((msg, thread))) = lookup else {
+        let Some((msg, thread)) = self.own_message(message_id) else {
             return;
         };
         let text = text.to_owned();
@@ -1248,20 +1350,7 @@ impl StillEngine {
         let Some(sess) = self.running_session() else {
             return;
         };
-        let lookup = self.store.with_conn(|conn| {
-            let dao = ChatDao::new(conn);
-            let Some(msg) = dao.message(message_id)? else {
-                return Ok(None);
-            };
-            if msg.sender_id.is_some() {
-                return Ok(None);
-            }
-            let Some(thread) = dao.thread(msg.thread_id)? else {
-                return Ok(None);
-            };
-            Ok(Some((msg, thread)))
-        });
-        let Ok(Some((msg, thread))) = lookup else {
+        let Some((msg, thread)) = self.own_message(message_id) else {
             return;
         };
         let transport = Arc::clone(&self.transport);
@@ -2103,6 +2192,28 @@ fn read_settings(store: &StillStore) -> Result<AppSettings> {
             })
         })
         .map_err(Into::into)
+}
+
+fn map_poll(poll: &PollRow) -> ChatPoll {
+    let own = poll.own_vote();
+    ChatPoll {
+        allow_multiple: poll.allow_multiple,
+        ended: poll.ended,
+        options: poll
+            .options
+            .iter()
+            .zip(0u32..)
+            .map(|(text, position)| ChatPollOption {
+                text: text.clone(),
+                votes: poll
+                    .votes
+                    .iter()
+                    .filter(|v| v.positions.contains(&position))
+                    .count() as i32,
+                chosen: own.is_some_and(|v| v.positions.contains(&position)),
+            })
+            .collect(),
+    }
 }
 
 fn map_thread_summary(

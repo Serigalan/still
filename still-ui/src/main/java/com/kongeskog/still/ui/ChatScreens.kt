@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +63,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -139,6 +142,8 @@ data class BubbleItem(
     val quote: String? = null,
     val reactions: String? = null,
     val attachments: List<AttachmentItem> = emptyList(),
+    /** Set on a poll, whose question is the [body]. */
+    val poll: PollUi? = null,
     /** A centred line with no bubble: a date, a missed call, a group change. */
     val system: Boolean = false,
     /** True when this bubble continues a burst from the same sender right above it. */
@@ -146,6 +151,10 @@ data class BubbleItem(
     /** True when the next bubble continues this same-sender burst right below it. */
     val groupedWithNext: Boolean = false,
 )
+
+data class PollOptionUi(val text: String, val votes: Int, val chosen: Boolean)
+
+data class PollUi(val options: List<PollOptionUi>, val allowMultiple: Boolean, val ended: Boolean, val canVote: Boolean)
 
 enum class AttachmentType { Photo, Voice, File }
 
@@ -181,6 +190,8 @@ fun ConversationScreen(
     playing: Long? = null,
     onAttachment: (Long) -> Unit = {},
     onAttach: () -> Unit = {},
+    /** A tap on an option of a poll: the message and the option's position. */
+    onVote: (Long, Int) -> Unit = { _, _ -> },
     recording: RecordingUi? = null,
     onRecord: () -> Unit = {},
     onRecordCancel: () -> Unit = {},
@@ -189,6 +200,9 @@ fun ConversationScreen(
     onCall: (() -> Unit)? = null,
     /** Stable identity for composer draft/typing state (defaults to [title]). */
     conversationKey: Any = title,
+    /** Unsent text from an earlier visit; [onDraft] reports every change to it. */
+    draft: String = "",
+    onDraft: (String) -> Unit = {},
     onSend: ((String) -> Unit)?,
 ) {
     val list = rememberLazyListState(initialFirstVisibleItemIndex = (messages.size - 1).coerceAtLeast(0))
@@ -240,7 +254,7 @@ fun ConversationScreen(
                         item.groupedWithPrev -> 4.dp
                         else -> 16.dp
                     }
-                    Bubble(item, showSenders, largeText, playing, topGap, onMessage, onRetry, onAttachment, dismissKeyboard)
+                    Bubble(item, showSenders, largeText, playing, topGap, onMessage, onRetry, onAttachment, onVote, dismissKeyboard)
                 }
             }
         }
@@ -266,7 +280,7 @@ fun ConversationScreen(
                     SquareButton(Icons.Send, stringResource(R.string.send_voice_note), onRecordSend)
                 }
             } else {
-                Composer(conversationKey, editing, enterSends, onTyping, onAttach, onRecord, onSend)
+                Composer(conversationKey, draft, onDraft, editing, enterSends, onTyping, onAttach, onRecord, onSend)
             }
         }
         HorizontalDividerMMD()
@@ -278,7 +292,7 @@ fun ConversationScreen(
 private fun Bubble(
     item: BubbleItem, showSender: Boolean, largeText: Boolean, playing: Long?,
     topGap: androidx.compose.ui.unit.Dp,
-    onMessage: (Long) -> Unit, onRetry: (Long) -> Unit, onAttachment: (Long) -> Unit,
+    onMessage: (Long) -> Unit, onRetry: (Long) -> Unit, onAttachment: (Long) -> Unit, onVote: (Long, Int) -> Unit,
     onDismissKeyboard: () -> Unit,
 ) {
     val style = if (largeText) MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp, fontWeight = FontWeight.Normal)
@@ -358,7 +372,8 @@ private fun Bubble(
                     }
                 }
             }
-            if (item.body.isNotEmpty()) TextMMD(item.body, style = style)
+            if (item.body.isNotEmpty()) TextMMD(item.body, style = style, fontWeight = if (item.poll != null) FontWeight.Bold else null)
+            if (item.poll != null) PollOptions(item.poll, style, onVote = { onVote(item.id, it) }, onLongClick = openMessage)
         }
         if (item.reactions != null) {
             Spacer(Modifier.height(4.dp))
@@ -384,21 +399,56 @@ private fun Bubble(
     }
 }
 
+/** The options of a poll with their votes; a tap votes, another takes it back. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PollOptions(poll: PollUi, style: TextStyle, onVote: (Int) -> Unit, onLongClick: () -> Unit) {
+    val caption = when {
+        poll.ended -> R.string.poll_final_results
+        poll.allowMultiple -> R.string.poll_select_several
+        else -> R.string.poll_select_one
+    }
+    TextMMD(stringResource(caption), style = MaterialTheme.typography.bodySmall)
+    poll.options.forEachIndexed { position, option ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .combinedClickable(onClick = { if (poll.canVote) onVote(position) }, onLongClick = onLongClick),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                if (option.chosen) Icons.Chosen else Icons.Choice,
+                if (option.chosen) stringResource(R.string.selected) else null,
+                Modifier.size(24.dp),
+            )
+            TextMMD(option.text, Modifier.weight(1f).padding(horizontal = 8.dp), style = style)
+            TextMMD("${option.votes}", style = style, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
 @Composable
 private fun Composer(
-    conversation: Any, editing: String?, enterSends: Boolean, onTyping: (Boolean) -> Unit,
+    conversation: Any, saved: String, onDraft: (String) -> Unit, editing: String?, enterSends: Boolean, onTyping: (Boolean) -> Unit,
     onAttach: () -> Unit, onRecord: () -> Unit, onSend: (String) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    var draft by remember(conversation) { mutableStateOf("") }
+    var draft by remember(conversation) { mutableStateOf(saved) }
+    var wasEditing by remember(conversation) { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     // A newly opened conversation shows a blinking cursor like Messages. It is drawn, not real
     // focus, because real focus always raises the keyboard. Gone after a send.
     var justOpened by remember(conversation) { mutableStateOf(true) }
     var typing by remember(conversation) { mutableStateOf(false) }
     // Starting an edit puts the old text in the field; leaving it empties the field again.
-    LaunchedEffect(editing) { draft = editing.orEmpty() }
+    LaunchedEffect(editing) {
+        if (editing != null || wasEditing) draft = editing.orEmpty()
+        wasEditing = editing != null
+    }
+    // The text of an edit belongs to that edit, not to the next message.
+    LaunchedEffect(draft, editing) { if (editing == null) onDraft(draft) }
     val send = {
         if (draft.isNotBlank()) {
             onSend(draft.trim())
@@ -408,7 +458,7 @@ private fun Composer(
         }
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarAction(Icons.Attach, stringResource(R.string.photo), onAttach)
+        BarAction(Icons.PlusCircle, stringResource(R.string.attach), onAttach)
         // Pulled left: the field's own 16dp inset on top of the button's margin left the cursor adrift.
         Box(Modifier.weight(1f).offset(x = (-10).dp), contentAlignment = Alignment.CenterStart) {
             TextFieldMMD(
@@ -520,6 +570,8 @@ data class MessageActionsUi(
     val canEdit: Boolean = false,
     /** True when the message has text that can be copied to the clipboard. */
     val canCopy: Boolean = true,
+    /** Our own poll that still takes votes. */
+    val canEndPoll: Boolean = false,
 )
 
 /** What can be done with one message. A full screen, not a pop-up: overlays ghost on this display. */
@@ -533,7 +585,10 @@ fun MessageScreen(
     onCopy: () -> Unit,
     onDeleteForMe: () -> Unit,
     onDeleteForEveryone: () -> Unit,
+    onEndPoll: () -> Unit = {},
 ) {
+    // Ending a poll asks once more in the same row, as deleting a conversation does.
+    var ending by remember { mutableStateOf(false) }
     Screen(stringResource(R.string.message), onBack, label = listOfNotNull(state.sent, state.status).joinToString(" · ")) {
         TextMMD(state.body, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         HorizontalDividerMMD(thickness = 1.dp)
@@ -549,12 +604,64 @@ fun MessageScreen(
             ListRow(stringResource(R.string.reply), onClick = onReply) { Icon(Icons.Reply, null, Modifier.size(24.dp)) }
         }
         if (state.canEdit) ListRow(stringResource(R.string.edit), onClick = onEdit)
+        if (state.canEndPoll) ListRow(stringResource(if (ending) R.string.tap_again_to_end else R.string.end_poll), onClick = { if (ending) onEndPoll() else ending = true })
         if (state.canCopy) ListRow(stringResource(R.string.copy), onClick = onCopy)
         ListRow(stringResource(R.string.delete_for_me), onClick = onDeleteForMe)
         if (state.own && state.canWrite) ListRow(stringResource(R.string.delete_for_everyone), onClick = onDeleteForEveryone)
     }
 }
 
+/** What can be added to a conversation. */
+@Composable
+fun AttachScreen(onBack: () -> Unit, onPhoto: () -> Unit, onFile: () -> Unit, /** Null where polls are not offered. */ onPoll: (() -> Unit)?) {
+    Screen(stringResource(R.string.attach), onBack) {
+        NavRow(stringResource(R.string.choose_photo), onClick = onPhoto)
+        NavRow(stringResource(R.string.choose_file), onClick = onFile)
+        if (onPoll != null) NavRow(stringResource(R.string.create_poll), onClick = onPoll)
+    }
+}
+
+/** Signal's limits for a poll. */
+private const val POLL_MAX_CHARS = 100
+private const val POLL_MIN_OPTIONS = 2
+private const val POLL_MAX_OPTIONS = 10
+
+/** A question and its options. An empty line for one more option appears as the last one is filled. */
+@Composable
+fun NewPollScreen(onBack: () -> Unit, onSend: (question: String, options: List<String>, allowMultiple: Boolean) -> Unit) {
+    var question by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf(List(POLL_MIN_OPTIONS) { "" }) }
+    var allowMultiple by remember { mutableStateOf(false) }
+    val filled = options.map { it.trim() }.filter { it.isNotEmpty() }
+    Screen(stringResource(R.string.create_poll), onBack) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            PollField(question, stringResource(R.string.question)) { question = it }
+            options.forEachIndexed { i, text ->
+                PollField(text, stringResource(R.string.option_n, i + 1)) { changed ->
+                    val next = options.toMutableList().also { it[i] = changed }
+                    if (next.last().isNotBlank() && next.size < POLL_MAX_OPTIONS) next += ""
+                    options = next
+                }
+            }
+            SwitchRow(stringResource(R.string.multiple_answers), allowMultiple) { allowMultiple = it }
+        }
+        PrimaryButton(
+            stringResource(R.string.send), Modifier.fillMaxWidth().padding(16.dp, 8.dp),
+            enabled = question.isNotBlank() && filled.size >= POLL_MIN_OPTIONS,
+        ) { onSend(question.trim(), filled, allowMultiple) }
+    }
+}
+
+@Composable
+private fun PollField(value: String, hint: String, onChange: (String) -> Unit) {
+    TextFieldMMD(
+        value = value, onValueChange = { onChange(it.take(POLL_MAX_CHARS)) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+        placeholder = { TextMMD(hint, style = MaterialTheme.typography.bodyLarge) },
+    )
+}
 
 enum class CallAudioKindUi { Earpiece, Speaker, Bluetooth, Wired }
 
