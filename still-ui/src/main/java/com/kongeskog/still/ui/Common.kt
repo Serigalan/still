@@ -1,5 +1,6 @@
 package com.kongeskog.still.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -36,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.buttons.ButtonMMD
+import com.mudita.mmd.components.buttons.ButtonDefaultsMMD
 import com.mudita.mmd.components.buttons.OutlinedButtonMMD
 import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.switcher.SwitchMMD
@@ -243,9 +246,20 @@ fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) =
 fun ChoiceRow(title: String, selected: Boolean, onClick: () -> Unit) =
     ListRow(title, bold = selected, onClick = onClick) { if (selected) Icon(Icons.Check, stringResource(R.string.selected), Modifier.size(26.dp)) }
 
+/**
+ * The main action of a screen: filled once it can be taken, an outline until then. MMD greys out a
+ * button that is not ready, and the panel can only show grey as a pattern of dots.
+ */
 @Composable
 fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    ButtonMMD(onClick, modifier.height(56.dp), enabled) {
+    ButtonMMD(
+        onClick, modifier.height(56.dp), enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.Black, contentColor = Color.White,
+            disabledContainerColor = Color.White, disabledContentColor = Color.Black,
+        ),
+        border = BorderStroke(ButtonDefaultsMMD.borderWidth, Color.Black),
+    ) {
         TextMMD(text, style = MaterialTheme.typography.titleMedium, maxLines = 1)
     }
 }
