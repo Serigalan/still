@@ -326,8 +326,8 @@ impl SendQueue {
 
         let sent_ts = dm.timestamp.unwrap_or_else(|| now_millis() as u64);
         let content = wrap_data_or_edit(dm.take_or_clone(), edit_of);
-        let outcome = self
-            .send_to_recipient(
+        let (outcome, sealed) = self
+            .send_to_recipient_sealed(
                 auth_ws, unauth_ws, target_aci, sent_ts, &content, false, true,
             )
             .await;
@@ -336,7 +336,13 @@ impl SendQueue {
             self.record_send_log(&target_aci.service_id_string(), sent_ts, &content, None);
             // Mirror to our own other devices (best-effort SentTranscript sync).
             let _ = self
-                .send_sent_transcript_sync(auth_ws, Some(target_aci), dm, edit_of)
+                .send_sent_transcript_sync(
+                    auth_ws,
+                    Some(target_aci),
+                    &[(target_aci, sealed)],
+                    dm,
+                    edit_of,
+                )
                 .await;
         }
         outcome
@@ -393,16 +399,16 @@ impl SendQueue {
 
         let sent_ts = dm.timestamp.unwrap_or_else(|| now_millis() as u64);
         let content = wrap_data_or_edit(dm.clone(), edit_of);
-        let mut sent_count = 0usize;
+        let mut delivered = Vec::with_capacity(recipients.len());
         let mut all_retryable = true;
 
         for aci in &recipients {
             match self
-                .send_to_recipient(auth_ws, unauth_ws, *aci, sent_ts, &content, false, true)
+                .send_to_recipient_sealed(auth_ws, unauth_ws, *aci, sent_ts, &content, false, true)
                 .await
             {
-                SendAttempt::Sent => {
-                    sent_count += 1;
+                (SendAttempt::Sent, sealed) => {
+                    delivered.push((*aci, sealed));
                     all_retryable = false;
                     self.record_send_log(
                         &aci.service_id_string(),
@@ -411,20 +417,21 @@ impl SendQueue {
                         group_id.as_deref(),
                     );
                 }
-                SendAttempt::RetryLater => {}
-                SendAttempt::Failed => {
+                (SendAttempt::RetryLater, _) => {}
+                (SendAttempt::Failed, _) => {
                     all_retryable = false;
                 }
             }
         }
 
         log::info!(
-            "Group message: {sent_count} of {} members reached",
+            "Group message: {} of {} members reached",
+            delivered.len(),
             recipients.len()
         );
-        if sent_count > 0 {
+        if !delivered.is_empty() {
             let _ = self
-                .send_sent_transcript_sync(auth_ws, None, dm, edit_of)
+                .send_sent_transcript_sync(auth_ws, None, &delivered, dm, edit_of)
                 .await;
             SendAttempt::Sent
         } else if all_retryable {
@@ -440,14 +447,18 @@ impl SendQueue {
         dm: DataMessage,
         edit_of: Option<u64>,
     ) -> SendAttempt {
-        self.send_sent_transcript_sync(auth_ws, Some(self.self_aci), dm, edit_of)
+        self.send_sent_transcript_sync(auth_ws, Some(self.self_aci), &[], dm, edit_of)
             .await
     }
 
+    /// Tells our other devices about a message sent here. `delivered` lists who got it and
+    /// whether by Sealed Sender: Signal Desktop takes a reaction, poll vote or receipt for
+    /// a message only from someone listed there.
     async fn send_sent_transcript_sync(
         &self,
         auth_ws: &ChatConnection,
         destination: Option<Aci>,
+        delivered: &[(Aci, bool)],
         dm: DataMessage,
         edit_of: Option<u64>,
     ) -> SendAttempt {
@@ -476,6 +487,17 @@ impl SendQueue {
             timestamp: Some(ts),
             message,
             expiration_start_timestamp: exp_start,
+            unidentified_status: delivered
+                .iter()
+                .map(
+                    |&(aci, sealed)| sync_message::sent::UnidentifiedDeliveryStatus {
+                        destination_service_id: Some(aci.service_id_string()),
+                        destination_service_id_binary: Some(aci.service_id_binary()),
+                        unidentified: Some(sealed),
+                        ..Default::default()
+                    },
+                )
+                .collect(),
             edit_message,
             ..Default::default()
         };
@@ -1077,6 +1099,7 @@ impl SendQueue {
                 },
                 false,
                 false,
+                &mut false,
             )
             .await;
         log::info!(
@@ -1200,17 +1223,46 @@ impl SendQueue {
         online_only: bool,
         urgent: bool,
     ) -> SendAttempt {
-        let padded = add_padding(&content.encode_to_vec());
-        self.send_payload_to_recipient(
+        self.send_to_recipient_sealed(
             auth_ws,
             unauth_ws,
             target_aci,
             timestamp_ms,
-            &RecipientPayload::Encrypted { padded: &padded },
+            content,
             online_only,
             urgent,
         )
         .await
+        .0
+    }
+
+    /// Like [`Self::send_to_recipient`], and also says whether it went by Sealed Sender.
+    #[allow(clippy::too_many_arguments)]
+    async fn send_to_recipient_sealed(
+        &self,
+        auth_ws: &ChatConnection,
+        unauth_ws: Option<&ChatConnection>,
+        target_aci: Aci,
+        timestamp_ms: u64,
+        content: &Content,
+        online_only: bool,
+        urgent: bool,
+    ) -> (SendAttempt, bool) {
+        let padded = add_padding(&content.encode_to_vec());
+        let mut sealed = false;
+        let attempt = self
+            .send_payload_to_recipient(
+                auth_ws,
+                unauth_ws,
+                target_aci,
+                timestamp_ms,
+                &RecipientPayload::Encrypted { padded: &padded },
+                online_only,
+                urgent,
+                &mut sealed,
+            )
+            .await;
+        (attempt, sealed)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1223,6 +1275,7 @@ impl SendQueue {
         payload: &RecipientPayload<'_>,
         online_only: bool,
         urgent: bool,
+        sealed: &mut bool,
     ) -> SendAttempt {
         let target_str = target_aci.service_id_string();
         let target_sid = ServiceId::Aci(target_aci);
@@ -1352,7 +1405,10 @@ impl SendQueue {
                 };
 
             match outcome {
-                SendApiOutcome::Accepted => return SendAttempt::Sent,
+                SendApiOutcome::Accepted => {
+                    *sealed = try_sealed.is_some();
+                    return SendAttempt::Sent;
+                }
                 SendApiOutcome::SealedUnauthorized => {
                     // Retry unsealed over the authenticated socket.
                     log::info!("Sealed sender rejected (401); retrying unsealed");
