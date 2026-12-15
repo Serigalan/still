@@ -37,11 +37,12 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
 - Replies, reactions, editing and deleting sent messages
 - Disappearing messages, including changing the timer
 - Photos, files and voice notes, both ways
-- Polls: create them in groups, vote, see the results, end your own
+- Polls: create them in groups, vote, see who voted for what, end your own
 - Voice calls, one to one (no video, no group calls)
 - Groups: create, rename, add and remove members, leave
 - Notifications, typing indicators, read receipts
-- Mute, pin, archive, block, safety numbers, search
+- Mute, pin, archive, mark unread, block, safety numbers, search; a long press on a
+  conversation offers the most common of these
 - Message history transferred from the official app when you link
 - Link and remove secondary devices (such as Signal Desktop) when Still is your main device
 
@@ -52,7 +53,8 @@ It looks and behaves like Mudita's own Messages app: white screen, no animation,
 - Video calls, group calls, stories, payments
 - Older media in transferred history (a photo Signal no longer offers shows as the word "Photo")
 - Edit your profile name or photo
-- Keep Signal's encrypted cloud copy of your contacts and settings up to date
+- Keep Signal's encrypted cloud copy of your contacts and settings up to date. Only pins,
+  archived conversations and conversations marked unread are passed on to it
 - Run on anything but the Kompakt. It may work on other Android 12+ phones, but nothing else
   has been tried.
 
