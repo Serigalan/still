@@ -34,7 +34,7 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
 ## What it does
 
 - One-to-one and group messages, with delivery and read ticks
-- Replies, reactions, editing and deleting sent messages
+- Replies, reactions, mentions in groups, editing and deleting sent messages
 - Disappearing messages, including changing the timer
 - Photos, files and voice notes, both ways
 - Polls: create them in groups, vote, see who voted for what, end your own
