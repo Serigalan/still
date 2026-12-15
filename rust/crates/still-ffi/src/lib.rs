@@ -230,6 +230,13 @@ pub struct FfiPollOption {
     pub chosen: bool,
 }
 
+/// Who chose one option of a poll.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiPollVoters {
+    pub names: Vec<String>,
+}
+
 #[data]
 #[derive(Clone, Debug)]
 pub struct FfiPoll {
@@ -694,6 +701,15 @@ impl StillCore {
                 id: m.id,
                 name: m.name,
             })
+            .collect())
+    }
+
+    /// The names of who chose each option of a poll, in the order of its options.
+    pub fn poll_voters(&self, message_id: i64) -> Result<Vec<FfiPollVoters>, StillFfiError> {
+        let list = self.inner.poll_voters(message_id).map_err(to_ffi_err)?;
+        Ok(list
+            .into_iter()
+            .map(|names| FfiPollVoters { names })
             .collect())
     }
 

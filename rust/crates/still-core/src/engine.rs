@@ -979,6 +979,40 @@ impl StillEngine {
         Ok(lookup)
     }
 
+    /// Who chose each option of a poll, by name and in the order they voted; empty when the
+    /// message carries no poll.
+    pub fn poll_voters(&self, message_id: i64) -> Result<Vec<Vec<String>>> {
+        let labels = self.labels.get();
+        let voters = self.store.with_conn(|conn| {
+            let dao = ChatDao::new(conn);
+            let Some(poll) = dao.poll(message_id)? else {
+                return Ok(Vec::new());
+            };
+            let mut names = std::collections::HashMap::new();
+            for vote in &poll.votes {
+                let name = if vote.voter_id == 0 {
+                    labels.you.clone()
+                } else {
+                    dao.recipient(vote.voter_id)?
+                        .and_then(|r| r.name.or(r.profile_name).or(r.e164))
+                        .unwrap_or_else(|| labels.unknown.clone())
+                };
+                names.insert(vote.voter_id, name);
+            }
+            Ok((0u32..)
+                .take(poll.options.len())
+                .map(|position| {
+                    poll.votes
+                        .iter()
+                        .filter(|v| v.positions.contains(&position))
+                        .map(|v| names[&v.voter_id].clone())
+                        .collect()
+                })
+                .collect())
+        })?;
+        Ok(voters)
+    }
+
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>> {
         let labels = self.labels.get();
         let trimmed = query.trim();
@@ -2411,6 +2445,7 @@ mod tests {
     use base64::engine::general_purpose::STANDARD as BASE64;
     use libsignal_core::Aci;
     use libsignal_protocol::IdentityKeyPair;
+    use still_store::chats::PollVoteRow;
     use still_store::schema::ensure_schema;
 
     use crate::platform::DesktopPower;
@@ -2608,6 +2643,48 @@ mod tests {
         engine.set_archived(tid, true).unwrap();
         assert_eq!(engine.archived_count().unwrap(), 1);
         assert!(sink.data_changes.load(Ordering::Relaxed) >= 3);
+
+        // A poll lists who chose each option, this account as "You".
+        let poll_msg = msgs[0].id;
+        engine
+            .store
+            .with_conn(|c| {
+                let ada: i64 = c.query_row(
+                    "SELECT id FROM recipient WHERE name = 'Ada Lovelace'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let dao = ChatDao::new(c);
+                dao.insert_poll(&PollRow {
+                    message_id: poll_msg,
+                    question: "Tea?".into(),
+                    allow_multiple: true,
+                    ended: false,
+                    options: vec!["Yes".into(), "No".into(), "Later".into()],
+                    votes: vec![
+                        PollVoteRow {
+                            voter_id: ada,
+                            vote_count: 1,
+                            positions: vec![0, 2],
+                        },
+                        PollVoteRow {
+                            voter_id: 0,
+                            vote_count: 1,
+                            positions: vec![0],
+                        },
+                    ],
+                })
+            })
+            .unwrap();
+        assert_eq!(
+            engine.poll_voters(poll_msg).unwrap(),
+            vec![
+                vec!["Ada Lovelace".to_owned(), "You".to_owned()],
+                vec![],
+                vec!["Ada Lovelace".to_owned()],
+            ]
+        );
+        assert!(engine.poll_voters(msgs_after[2].id).unwrap().is_empty());
 
         engine.shutdown();
         let _ = std::fs::remove_dir_all(&dir);

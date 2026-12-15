@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mudita.mmd.components.buttons.OutlinedButtonMMD
 import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
 import com.mudita.mmd.components.text_field.TextFieldDefaultsMMD
@@ -204,6 +206,8 @@ fun ConversationScreen(
     onAttach: () -> Unit = {},
     /** A tap on an option of a poll: the message and the option's position. */
     onVote: (Long, Int) -> Unit = { _, _ -> },
+    /** "View votes" under a poll: the message. */
+    onPollVotes: (Long) -> Unit = {},
     recording: RecordingUi? = null,
     onRecord: () -> Unit = {},
     onRecordCancel: () -> Unit = {},
@@ -256,7 +260,7 @@ fun ConversationScreen(
                         item.groupedWithPrev -> 4.dp
                         else -> 16.dp
                     }
-                    Bubble(item, showSenders, largeText, playing, topGap, onMessage, onRetry, onAttachment, onVote, dismissKeyboard)
+                    Bubble(item, showSenders, largeText, playing, topGap, onMessage, onRetry, onAttachment, onVote, onPollVotes, dismissKeyboard)
                 }
                 if (onLoadEarlier != null) {
                     item(key = "earlier") {
@@ -301,7 +305,7 @@ fun ConversationScreen(
 private fun Bubble(
     item: BubbleItem, showSender: Boolean, largeText: Boolean, playing: Long?,
     topGap: androidx.compose.ui.unit.Dp,
-    onMessage: (Long) -> Unit, onRetry: (Long) -> Unit, onAttachment: (Long) -> Unit, onVote: (Long, Int) -> Unit,
+    onMessage: (Long) -> Unit, onRetry: (Long) -> Unit, onAttachment: (Long) -> Unit, onVote: (Long, Int) -> Unit, onPollVotes: (Long) -> Unit,
     onDismissKeyboard: () -> Unit,
 ) {
     val style = if (largeText) MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp, fontWeight = FontWeight.Normal)
@@ -382,7 +386,7 @@ private fun Bubble(
                 }
             }
             if (item.body.isNotEmpty()) TextMMD(item.body, style = style, fontWeight = if (item.poll != null) FontWeight.Bold else null)
-            if (item.poll != null) PollOptions(item.poll, style, onVote = { onVote(item.id, it) }, onLongClick = openMessage)
+            if (item.poll != null) PollOptions(item.poll, style, onVote = { onVote(item.id, it) }, onVotes = { onPollVotes(item.id) }, onLongClick = openMessage)
         }
         if (item.reactions != null) {
             Spacer(Modifier.height(4.dp))
@@ -408,10 +412,10 @@ private fun Bubble(
     }
 }
 
-/** The options of a poll with their votes; a tap votes, another takes it back. */
+/** The options of a poll with their votes; a tap votes, another takes it back. Below them, who voted. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PollOptions(poll: PollUi, style: TextStyle, onVote: (Int) -> Unit, onLongClick: () -> Unit) {
+private fun PollOptions(poll: PollUi, style: TextStyle, onVote: (Int) -> Unit, onVotes: () -> Unit, onLongClick: () -> Unit) {
     val caption = when {
         poll.ended -> R.string.poll_final_results
         poll.allowMultiple -> R.string.poll_select_several
@@ -433,6 +437,20 @@ private fun PollOptions(poll: PollUi, style: TextStyle, onVote: (Int) -> Unit, o
             )
             TextMMD(option.text, Modifier.weight(1f).padding(horizontal = 8.dp), style = style)
             TextMMD("${option.votes}", style = style, fontWeight = FontWeight.Bold)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    // As in Signal: nothing to open before the first vote, and "results" once the poll is over.
+    if (poll.options.none { it.votes > 0 }) {
+        Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+            TextMMD(stringResource(R.string.poll_no_votes), style = MaterialTheme.typography.bodyMedium)
+        }
+    } else {
+        OutlinedButtonMMD(onVotes, Modifier.fillMaxWidth().height(48.dp)) {
+            TextMMD(
+                stringResource(if (poll.ended) R.string.poll_view_results else R.string.poll_view_votes),
+                style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1,
+            )
         }
     }
 }
@@ -617,6 +635,57 @@ fun MessageScreen(
         if (state.canCopy) ListRow(stringResource(R.string.copy), onClick = onCopy)
         ListRow(stringResource(R.string.delete_for_me), onClick = onDeleteForMe)
         if (state.own && state.canWrite) ListRow(stringResource(R.string.delete_for_everyone), onClick = onDeleteForEveryone)
+    }
+}
+
+/** One option of a poll with the names of those who chose it. [leading] marks the option with the most votes. */
+data class PollVotesOption(val text: String, val voters: List<String>, val leading: Boolean)
+
+data class PollVotesUi(
+    val question: String,
+    val ended: Boolean,
+    val options: List<PollVotesOption>,
+    /** Our own poll that still takes votes. */
+    val canEnd: Boolean = false,
+)
+
+/** Who voted for what in a poll, as Signal's poll details show it. */
+@Composable
+fun PollVotesScreen(state: PollVotesUi, onBack: () -> Unit, onEnd: () -> Unit) {
+    var ending by remember { mutableStateOf(false) }
+    Screen(stringResource(if (state.ended) R.string.poll_results else R.string.poll_details), onBack) {
+        LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                TextMMD(stringResource(R.string.question), Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp), style = MaterialTheme.typography.bodySmall)
+                TextMMD(state.question, Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                HorizontalDividerMMD(thickness = 1.dp)
+            }
+            state.options.forEachIndexed { index, option ->
+                item(key = "option$index") {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextMMD(option.text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        if (option.leading) Icon(Icons.Star, stringResource(R.string.poll_winner), Modifier.padding(horizontal = 6.dp).size(20.dp))
+                        if (option.voters.isNotEmpty()) {
+                            TextMMD(pluralStringResource(R.plurals.poll_votes, option.voters.size, option.voters.size), style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                    if (option.voters.isEmpty()) {
+                        TextMMD(stringResource(R.string.poll_no_votes), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.bodyLarge)
+                    }
+                    option.voters.forEach { name ->
+                        TextMMD(
+                            name, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    DottedDivider()
+                }
+            }
+            if (state.canEnd) item {
+                ListRow(stringResource(if (ending) R.string.tap_again_to_end else R.string.end_poll), onClick = { if (ending) onEnd() else ending = true })
+            }
+        }
     }
 }
 
