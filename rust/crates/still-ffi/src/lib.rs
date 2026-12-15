@@ -807,6 +807,10 @@ impl StillCore {
         self.inner.mark_read(thread_id).map_err(to_ffi_err)
     }
 
+    pub fn mark_unread(&self, thread_id: i64) -> Result<(), StillFfiError> {
+        self.inner.mark_unread(thread_id).map_err(to_ffi_err)
+    }
+
     pub fn send_poll(
         &self,
         thread_id: i64,

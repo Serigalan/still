@@ -146,4 +146,10 @@
         <item quantity="one">%1$d Stimme</item>
         <item quantity="other">%1$d Stimmen</item>
     </plurals>
+    <string name="mark_read">Als gelesen markieren</string>
+    <string name="mark_unread">Als ungelesen markieren</string>
+    <string name="pin_chat">Fixieren</string>
+    <string name="unpin_chat">Lösen</string>
+    <string name="unarchive">Dearchivieren</string>
+    <string name="delete">Löschen</string>
 </resources>
