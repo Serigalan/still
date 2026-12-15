@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -254,38 +255,55 @@ fun ConversationScreen(
         if (messages.isNotEmpty()) list.scrollToItem(0)
     }
 
+    // The composer's text and cursor live here, so that the members an "@" can mention are
+    // listed over the messages: that area only ever has the room the keyboard leaves.
+    var field by remember(conversationKey) { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+    var composerFocused by remember { mutableStateOf(false) }
+    val mention = if (composerFocused && onSend != null && recording == null && mentionable.isNotEmpty()) mentionQuery(field) else null
+    val candidates = mention?.let { mentionMatches(mentionable, it.text) }.orEmpty()
+
     Screen(title, onBack, label, onTitle = onDetails, actions = {
         if (onCall != null) BarAction(Icons.Phone, stringResource(R.string.call), onCall)
         BarAction(Icons.More, stringResource(R.string.details), onDetails)
     }) {
-        if (messages.isEmpty()) {
-            Spacer(Modifier.weight(1f).fillMaxWidth().then(tapToDismiss))
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().then(tapToDismiss),
-                state = list,
-                // Laid out from the newest message up, so that it stays in view when the keyboard
-                // opens, a photo finishes loading or a reaction arrives.
-                reverseLayout = true,
-                contentPadding = PaddingValues(12.dp, 12.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp, Alignment.Bottom),
-            ) {
-                items(messages.size, key = { messages[messages.lastIndex - it].id }) { fromNewest ->
-                    val index = messages.lastIndex - fromNewest
-                    val item = messages[index]
-                    val topGap = when {
-                        index == 0 -> 0.dp
-                        item.groupedWithPrev -> 4.dp
-                        else -> 16.dp
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            if (messages.isEmpty()) {
+                Spacer(Modifier.fillMaxSize().then(tapToDismiss))
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().then(tapToDismiss),
+                    state = list,
+                    // Laid out from the newest message up, so that it stays in view when the keyboard
+                    // opens, a photo finishes loading or a reaction arrives.
+                    reverseLayout = true,
+                    contentPadding = PaddingValues(12.dp, 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp, Alignment.Bottom),
+                ) {
+                    items(messages.size, key = { messages[messages.lastIndex - it].id }) { fromNewest ->
+                        val index = messages.lastIndex - fromNewest
+                        val item = messages[index]
+                        val topGap = when {
+                            index == 0 -> 0.dp
+                            item.groupedWithPrev -> 4.dp
+                            else -> 16.dp
+                        }
+                        Bubble(item, showSenders, largeText, playing, topGap, onMessage, onRetry, onAttachment, onVote, onPollVotes, dismissKeyboard)
                     }
-                    Bubble(item, showSenders, largeText, playing, topGap, onMessage, onRetry, onAttachment, onVote, onPollVotes, dismissKeyboard)
-                }
-                if (onLoadEarlier != null) {
-                    item(key = "earlier") {
-                        Box(Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onLoadEarlier), contentAlignment = Alignment.Center) {
-                            TextMMD(stringResource(R.string.load_earlier), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                    if (onLoadEarlier != null) {
+                        item(key = "earlier") {
+                            Box(Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onLoadEarlier), contentAlignment = Alignment.Center) {
+                                TextMMD(stringResource(R.string.load_earlier), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
+                }
+            }
+            if (mention != null && candidates.isNotEmpty()) {
+                MentionPicker(candidates, maxHeight, Modifier.align(Alignment.BottomCenter)) { name ->
+                    // "@" and what was typed become the whole name and a space, the cursor after them.
+                    val inserted = "@$name "
+                    val text = field.text.substring(0, mention.at) + inserted + field.text.substring(field.selection.start)
+                    field = TextFieldValue(text, TextRange(mention.at + inserted.length))
                 }
             }
         }
@@ -311,7 +329,7 @@ fun ConversationScreen(
                     SquareButton(Icons.Send, stringResource(R.string.send_voice_note), onRecordSend)
                 }
             } else {
-                Composer(conversationKey, draft, onDraft, editing, enterSends, mentionable, onTyping, onAttach, onRecord, onSend)
+                Composer(conversationKey, field, { field = it }, { composerFocused = it }, onDraft, editing, enterSends, onTyping, onAttach, onRecord, onSend)
             }
         }
         HorizontalDividerMMD()
@@ -496,40 +514,43 @@ private fun mentionMatches(names: List<String>, query: String): List<String> {
 }
 
 /**
- * The members an "@" can mention, above the composer. Drawn for e-ink like Mudita's lists:
- * black on white, dotted rules between rows, no shadow or animation, rows a finger high, at
- * most four at a time.
+ * The members an "@" can mention, over the newest messages just above the composer. Drawn for
+ * e-ink like Mudita's lists: black on white, dotted rules between rows, no shadow or animation,
+ * rows a finger high. At most four rows, and never more than the room the keyboard leaves.
  */
 @Composable
-private fun MentionPicker(names: List<String>, onPick: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().heightIn(max = 224.dp).verticalScroll(rememberScrollState())) {
-        names.forEachIndexed { index, name ->
-            if (index > 0) DottedDivider()
-            Row(
-                Modifier.fillMaxWidth().height(56.dp).clickable { onPick(name) }.padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextMMD("@", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                TextMMD(
-                    name, Modifier.weight(1f).padding(start = 8.dp),
-                    style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+private fun MentionPicker(names: List<String>, room: androidx.compose.ui.unit.Dp, modifier: Modifier, onPick: (String) -> Unit) {
+    val rows = names.size.coerceAtMost(4)
+    Column(modifier.fillMaxWidth().background(Color.White)) {
+        // Set off from the messages, unless it fills their room: the header's rule is there already.
+        if (56.dp * rows + 1.dp * rows < room) HorizontalDividerMMD()
+        Column(Modifier.fillMaxWidth().heightIn(max = 224.dp).verticalScroll(rememberScrollState())) {
+            names.forEachIndexed { index, name ->
+                if (index > 0) DottedDivider()
+                Row(
+                    Modifier.fillMaxWidth().height(56.dp).clickable { onPick(name) }.padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextMMD("@", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    TextMMD(
+                        name, Modifier.weight(1f).padding(start = 8.dp),
+                        style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
-    HorizontalDividerMMD()
 }
 
 @Composable
 private fun Composer(
-    conversation: Any, saved: String, onDraft: (String) -> Unit, editing: String?, enterSends: Boolean,
-    mentionable: List<String>, onTyping: (Boolean) -> Unit,
+    conversation: Any, field: TextFieldValue, onField: (TextFieldValue) -> Unit, onFocused: (Boolean) -> Unit,
+    onDraft: (String) -> Unit, editing: String?, enterSends: Boolean, onTyping: (Boolean) -> Unit,
     onAttach: () -> Unit, onRecord: () -> Unit, onSend: (String) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    var field by remember(conversation) { mutableStateOf(TextFieldValue(saved, TextRange(saved.length))) }
     val draft = field.text
     var wasEditing by remember(conversation) { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
@@ -539,7 +560,7 @@ private fun Composer(
     var typing by remember(conversation) { mutableStateOf(false) }
     // Starting an edit puts the old text in the field; leaving it empties the field again.
     LaunchedEffect(editing) {
-        if (editing != null || wasEditing) editing.orEmpty().let { field = TextFieldValue(it, TextRange(it.length)) }
+        if (editing != null || wasEditing) editing.orEmpty().let { onField(TextFieldValue(it, TextRange(it.length))) }
         wasEditing = editing != null
     }
     // The text of an edit belongs to that edit, not to the next message.
@@ -547,19 +568,9 @@ private fun Composer(
     val send = {
         if (draft.isNotBlank()) {
             onSend(draft.trim())
-            field = TextFieldValue()
+            onField(TextFieldValue())
             typing = false
             justOpened = false
-        }
-    }
-    val query = if (focused && mentionable.isNotEmpty()) mentionQuery(field) else null
-    val matches = query?.let { mentionMatches(mentionable, it.text) }.orEmpty()
-    if (query != null && matches.isNotEmpty()) {
-        MentionPicker(matches) { name ->
-            // "@" and what was typed become the whole name and a space, the cursor after them.
-            val inserted = "@$name "
-            val text = draft.substring(0, query.at) + inserted + draft.substring(field.selection.start)
-            field = TextFieldValue(text, TextRange(query.at + inserted.length))
         }
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -569,14 +580,17 @@ private fun Composer(
             TextFieldMMD(
                 value = field,
                 onValueChange = {
-                    field = it
+                    onField(it)
                     // One "started" per burst of typing, one "stopped" when the field empties.
                     if (it.text.isNotEmpty() != typing) {
                         typing = it.text.isNotEmpty()
                         onTyping(typing)
                     }
                 },
-                modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+                modifier = Modifier.fillMaxWidth().onFocusChanged {
+                    focused = it.isFocused
+                    onFocused(it.isFocused)
+                },
                 textStyle = MaterialTheme.typography.bodyLarge,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
