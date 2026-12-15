@@ -571,6 +571,21 @@ impl<'a> ChatDao<'a> {
         Ok(rows)
     }
 
+    /// The members of a group with an ACI, each with the name the app shows for them.
+    pub fn group_member_names(&self, thread_id: i64) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT COALESCE(r.name, r.profileName, r.e164), r.aci
+             FROM group_member g
+             JOIN recipient r ON r.id = g.recipientId
+             WHERE g.threadId = ?1 AND r.aci IS NOT NULL
+               AND COALESCE(r.name, r.profileName, r.e164) IS NOT NULL",
+        )?;
+        let rows = stmt
+            .query_map([thread_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     // --- Messages, Reactions, Attachments, Search, Expiry ---
 
     pub fn insert_message(&self, row: &MessageRow) -> Result<i64> {

@@ -832,6 +832,10 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(id, latestId, unread) {
             if (unread > 0) runCatching { client.markRead(id) }
         }
+        // Who an "@" can mention; read again with each message, as a change of members comes as one.
+        val mentionable by produceState(emptyList<String>(), id, current.isGroup, latestId) {
+            value = if (current.isGroup) client.mentionNames(id) else emptyList()
+        }
         val label = when {
             id in typing -> getString(R.string.app_typing)
             current.expireTimer > 0 -> getString(R.string.signal_timer, duration(current.expireTimer))
@@ -927,6 +931,7 @@ class MainActivity : ComponentActivity() {
             onPollVotes = onPollVotes,
             draft = drafts[id].orEmpty(),
             onDraft = { drafts[id] = it },
+            mentionable = mentionable,
             recording = recorder.since.value?.let { RecordingUi(elapsed(it)) },
             onRecord = {
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) recorder.start()

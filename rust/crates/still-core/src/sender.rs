@@ -41,6 +41,7 @@ use zkgroup::groups::{GroupMasterKey, GroupSecretParams};
 
 use crate::Result;
 use crate::attachments::AttachmentManager;
+use crate::mentions::{Mentionable, with_mentions};
 use crate::platform::{PlatformPower, WakeLockGuard};
 
 const GIVE_UP_AFTER_MS: i64 = 24 * 3600 * 1000;
@@ -237,6 +238,7 @@ impl SendQueue {
         })?;
 
         set_text_or_poll(&mut dm, row.body.clone(), poll);
+        self.add_mentions(&mut dm, row.thread_id);
 
         for file in files {
             let ptr = self
@@ -259,6 +261,36 @@ impl SendQueue {
         }
 
         Ok(dm)
+    }
+
+    /// Sends each `@Name` of a group member in the body as a mention, as Signal does.
+    fn add_mentions(&self, dm: &mut DataMessage, thread_id: i64) {
+        let Some(body) = dm.body.as_deref().filter(|b| b.contains('@')) else {
+            return;
+        };
+        let members = match self
+            .store
+            .with_conn(|conn| ChatDao::new(conn).group_member_names(thread_id))
+        {
+            Ok(members) => members,
+            Err(e) => {
+                log::warn!("Mentions skipped: could not read group members ({e})");
+                return;
+            }
+        };
+        let members: Vec<Mentionable> = members
+            .into_iter()
+            .filter_map(|(name, aci)| {
+                Some(Mentionable {
+                    name,
+                    aci: parse_aci(Some(&aci), None)?,
+                })
+            })
+            .collect();
+        if let Some((body, ranges)) = with_mentions(body, &members) {
+            dm.body = Some(body);
+            dm.body_ranges = ranges;
+        }
     }
 
     fn base_data_message(&self, timestamp_ms: u64, expires_in_secs: u32) -> Result<DataMessage> {
@@ -692,6 +724,7 @@ impl SendQueue {
     ) -> Result<bool> {
         let mut dm = self.base_data_message(edited_at_ms as u64, expires_in.max(0) as u32)?;
         dm.body = Some(new_body.to_owned());
+        self.add_mentions(&mut dm, thread.id);
         let outcome = self
             .deliver(
                 auth_ws,

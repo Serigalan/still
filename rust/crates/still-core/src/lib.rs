@@ -11,6 +11,7 @@ pub mod history;
 pub mod history_export;
 pub mod labels;
 pub mod linking;
+pub mod mentions;
 pub mod platform;
 pub mod prekeys;
 pub mod processor;

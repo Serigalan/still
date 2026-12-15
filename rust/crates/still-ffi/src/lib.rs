@@ -704,6 +704,11 @@ impl StillCore {
             .collect())
     }
 
+    /// Who a message to this group can mention: every member but us, by name.
+    pub fn mention_names(&self, thread_id: i64) -> Result<Vec<String>, StillFfiError> {
+        self.inner.mention_names(thread_id).map_err(to_ffi_err)
+    }
+
     /// The names of who chose each option of a poll, in the order of its options.
     pub fn poll_voters(&self, message_id: i64) -> Result<Vec<FfiPollVoters>, StillFfiError> {
         let list = self.inner.poll_voters(message_id).map_err(to_ffi_err)?;

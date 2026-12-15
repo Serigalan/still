@@ -62,7 +62,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -233,6 +235,8 @@ fun ConversationScreen(
     /** Unsent text from an earlier visit; [onDraft] reports every change to it. */
     draft: String = "",
     onDraft: (String) -> Unit = {},
+    /** Who an "@" can mention: the other members of a group, by name. */
+    mentionable: List<String> = emptyList(),
     onSend: ((String) -> Unit)?,
 ) {
     val list = rememberLazyListState()
@@ -307,7 +311,7 @@ fun ConversationScreen(
                     SquareButton(Icons.Send, stringResource(R.string.send_voice_note), onRecordSend)
                 }
             } else {
-                Composer(conversationKey, draft, onDraft, editing, enterSends, onTyping, onAttach, onRecord, onSend)
+                Composer(conversationKey, draft, onDraft, editing, enterSends, mentionable, onTyping, onAttach, onRecord, onSend)
             }
         }
         HorizontalDividerMMD()
@@ -469,14 +473,64 @@ private fun PollOptions(poll: PollUi, style: TextStyle, onVote: (Int) -> Unit, o
     }
 }
 
+/** The "@" being typed just before the cursor and what follows it, or null if there is none. */
+private data class MentionQuery(val at: Int, val text: String)
+
+private fun mentionQuery(field: TextFieldValue): MentionQuery? {
+    if (!field.selection.collapsed) return null
+    val before = field.text.substring(0, field.selection.start)
+    val at = before.lastIndexOf('@')
+    // As when sending: an "@" counts at the start or after a space, so an address stays text.
+    if (at < 0 || (at > 0 && !before[at - 1].isWhitespace())) return null
+    val text = before.substring(at + 1)
+    // A name has single spaces; a space at the end closes the query until the next letter.
+    if (text.length > 40 || text.any { it == '\n' } || text.endsWith(' ') || text.startsWith(' ')) return null
+    return MentionQuery(at, text)
+}
+
+/** The names that [query] can still become: those it starts, then those with a word it starts. */
+private fun mentionMatches(names: List<String>, query: String): List<String> {
+    val whole = names.filter { it.startsWith(query, ignoreCase = true) }
+    val word = names.filter { name -> name !in whole && name.split(' ').any { it.startsWith(query, ignoreCase = true) } }
+    return whole + word
+}
+
+/**
+ * The members an "@" can mention, above the composer. Drawn for e-ink like Mudita's lists:
+ * black on white, dotted rules between rows, no shadow or animation, rows a finger high, at
+ * most four at a time.
+ */
+@Composable
+private fun MentionPicker(names: List<String>, onPick: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 224.dp).verticalScroll(rememberScrollState())) {
+        names.forEachIndexed { index, name ->
+            if (index > 0) DottedDivider()
+            Row(
+                Modifier.fillMaxWidth().height(56.dp).clickable { onPick(name) }.padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextMMD("@", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                TextMMD(
+                    name, Modifier.weight(1f).padding(start = 8.dp),
+                    style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+    HorizontalDividerMMD()
+}
+
 @Composable
 private fun Composer(
-    conversation: Any, saved: String, onDraft: (String) -> Unit, editing: String?, enterSends: Boolean, onTyping: (Boolean) -> Unit,
+    conversation: Any, saved: String, onDraft: (String) -> Unit, editing: String?, enterSends: Boolean,
+    mentionable: List<String>, onTyping: (Boolean) -> Unit,
     onAttach: () -> Unit, onRecord: () -> Unit, onSend: (String) -> Unit,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    var draft by remember(conversation) { mutableStateOf(saved) }
+    var field by remember(conversation) { mutableStateOf(TextFieldValue(saved, TextRange(saved.length))) }
+    val draft = field.text
     var wasEditing by remember(conversation) { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     // A newly opened conversation shows a blinking cursor like Messages. It is drawn, not real
@@ -485,7 +539,7 @@ private fun Composer(
     var typing by remember(conversation) { mutableStateOf(false) }
     // Starting an edit puts the old text in the field; leaving it empties the field again.
     LaunchedEffect(editing) {
-        if (editing != null || wasEditing) draft = editing.orEmpty()
+        if (editing != null || wasEditing) editing.orEmpty().let { field = TextFieldValue(it, TextRange(it.length)) }
         wasEditing = editing != null
     }
     // The text of an edit belongs to that edit, not to the next message.
@@ -493,9 +547,19 @@ private fun Composer(
     val send = {
         if (draft.isNotBlank()) {
             onSend(draft.trim())
-            draft = ""
+            field = TextFieldValue()
             typing = false
             justOpened = false
+        }
+    }
+    val query = if (focused && mentionable.isNotEmpty()) mentionQuery(field) else null
+    val matches = query?.let { mentionMatches(mentionable, it.text) }.orEmpty()
+    if (query != null && matches.isNotEmpty()) {
+        MentionPicker(matches) { name ->
+            // "@" and what was typed become the whole name and a space, the cursor after them.
+            val inserted = "@$name "
+            val text = draft.substring(0, query.at) + inserted + draft.substring(field.selection.start)
+            field = TextFieldValue(text, TextRange(query.at + inserted.length))
         }
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -503,12 +567,12 @@ private fun Composer(
         // Pulled left: the field's own 16dp inset on top of the button's margin left the cursor adrift.
         Box(Modifier.weight(1f).offset(x = (-10).dp), contentAlignment = Alignment.CenterStart) {
             TextFieldMMD(
-                value = draft,
+                value = field,
                 onValueChange = {
-                    draft = it
+                    field = it
                     // One "started" per burst of typing, one "stopped" when the field empties.
-                    if (it.isNotEmpty() != typing) {
-                        typing = it.isNotEmpty()
+                    if (it.text.isNotEmpty() != typing) {
+                        typing = it.text.isNotEmpty()
                         onTyping(typing)
                     }
                 },

@@ -584,6 +584,11 @@ class SignalClient private constructor(private val context: Context) {
         core().groupMembers(threadId).map { Member(it.id, it.name) }
     }
 
+    /** Who a message to this group can mention, by name; empty for a conversation with one person. */
+    suspend fun mentionNames(threadId: Long): List<String> = withContext(Dispatchers.IO) {
+        runCatching { core().mentionNames(threadId) }.getOrDefault(emptyList())
+    }
+
     /** The newest [limit] messages of a conversation, oldest first. */
     fun messages(threadId: Long, limit: Int = 60): Flow<List<ChatMessage>> =
         dbVersion.map { core().messages(threadId, limit).map { it.toKotlin() } }

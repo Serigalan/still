@@ -803,6 +803,26 @@ impl StillEngine {
             .collect())
     }
 
+    /// The names a message to this group can mention, as the composer offers them: every
+    /// member but us, by name. Sending turns `@` and one of them into a mention.
+    pub fn mention_names(&self, thread_id: i64) -> Result<Vec<String>> {
+        let (self_aci, members) = self.store.with_conn(|conn| {
+            Ok((
+                AccountDao::new(conn).aci()?,
+                ChatDao::new(conn).group_member_names(thread_id)?,
+            ))
+        })?;
+        let mut names: Vec<String> = members
+            .into_iter()
+            .filter(|(_, aci)| Some(aci) != self_aci.as_ref())
+            .map(|(name, _)| name)
+            .filter(|name| !name.trim().is_empty())
+            .collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names.dedup();
+        Ok(names)
+    }
+
     pub fn messages(&self, thread_id: i64, limit: i32) -> Result<Vec<ChatMessage>> {
         let labels = self.labels.get();
         let (self_aci, rows, files, polls) = self.store.with_conn(|conn| {
