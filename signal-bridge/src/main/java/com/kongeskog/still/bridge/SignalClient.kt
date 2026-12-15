@@ -598,6 +598,13 @@ class SignalClient private constructor(private val context: Context) {
             .catch { Log.w("StillClient", "Message query failed: ${it.javaClass.simpleName}") }
             .flowOn(Dispatchers.IO)
 
+    /** Who chose each option of a poll, by name, in the order of its options; updated as votes come in. */
+    fun pollVoters(messageId: Long): Flow<List<List<String>>> =
+        dbVersion.map { core().pollVoters(messageId).map { it.names } }
+            .distinctUntilChanged()
+            .catch { Log.w("StillClient", "Poll voters query failed: ${it.javaClass.simpleName}") }
+            .flowOn(Dispatchers.IO)
+
     // --- Attachments ---
 
     /** Decrypts an encrypted `.stla` attachment directly into RAM (or reads legacy plaintext). */

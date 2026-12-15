@@ -96,6 +96,9 @@ import com.kongeskog.still.ui.NewPollScreen
 import com.kongeskog.still.ui.PhotoScreen
 import com.kongeskog.still.ui.PollOptionUi
 import com.kongeskog.still.ui.PollUi
+import com.kongeskog.still.ui.PollVotesOption
+import com.kongeskog.still.ui.PollVotesScreen
+import com.kongeskog.still.ui.PollVotesUi
 import com.kongeskog.still.ui.RecordingUi
 import java.io.File
 import java.text.SimpleDateFormat
@@ -115,6 +118,7 @@ private sealed interface Nav {
     data object Threads : Nav
     data class Chat(val thread: Long) : Nav
     data class Message(val thread: Long, val message: Long) : Nav
+    data class PollVotes(val thread: Long, val message: Long) : Nav
     data class Attach(val thread: Long) : Nav
     data class NewPoll(val thread: Long) : Nav
     data class Details(val thread: Long) : Nav
@@ -541,7 +545,9 @@ class MainActivity : ComponentActivity() {
                 onMessage = { push(Nav.Message(top.thread, it)) },
                 onPhoto = { push(Nav.Photo(it)) },
                 onAttach = { push(Nav.Attach(top.thread)) },
+                onPollVotes = { push(Nav.PollVotes(top.thread, it)) },
             )
+            is Nav.PollVotes -> PollVotesPage(client, top.message, onBack = pop)
             is Nav.Attach -> {
                 val thread by remember(top.thread) { client.thread(top.thread) }.collectAsState(lastThread[top.thread])
                 AttachScreen(
@@ -787,6 +793,7 @@ class MainActivity : ComponentActivity() {
         replyTo: Long?, onReplyDone: () -> Unit, editing: Long?, onEditDone: () -> Unit,
         onBack: () -> Unit, onDetails: () -> Unit, onMessage: (Long) -> Unit, onPhoto: (String) -> Unit,
         onAttach: () -> Unit,
+        onPollVotes: (Long) -> Unit,
     ) {
         // Start from what was last shown for this conversation: single e-ink frame on the way in,
         // on the way back from another screen, or when loading earlier messages.
@@ -896,6 +903,7 @@ class MainActivity : ComponentActivity() {
             },
             onAttach = onAttach,
             onVote = client::vote,
+            onPollVotes = onPollVotes,
             draft = drafts[id].orEmpty(),
             onDraft = { drafts[id] = it },
             recording = recorder.since.value?.let { RecordingUi(elapsed(it)) },
@@ -1000,6 +1008,36 @@ class MainActivity : ComponentActivity() {
             onDeleteForMe = { client.deleteForMe(current.id); onBack() },
             onDeleteForEveryone = { client.deleteForEveryone(current.id); onBack() },
             onEndPoll = { client.endPoll(current.id); onBack() },
+        )
+    }
+
+    /** Who voted for what in one poll; follows new votes while open. */
+    @Composable
+    private fun PollVotesPage(client: SignalClient, messageId: Long, onBack: () -> Unit) {
+        var loaded by remember(messageId) { mutableStateOf(false) }
+        val message by produceState<com.kongeskog.still.bridge.ChatMessage?>(null, messageId) {
+            client.message(messageId).collect { value = it; loaded = true }
+        }
+        val voters by remember(messageId) { client.pollVoters(messageId) }.collectAsState(emptyList())
+        val current = message
+        val poll = current?.poll
+        // Deleted while open: nothing left to show.
+        if (current == null || poll == null) {
+            if (loaded) LaunchedEffect(Unit) { onBack() }
+            return
+        }
+        val most = poll.options.maxOfOrNull { it.votes } ?: 0
+        PollVotesScreen(
+            PollVotesUi(
+                question = current.body,
+                ended = poll.ended,
+                options = poll.options.mapIndexed { i, option ->
+                    PollVotesOption(option.text, voters.getOrNull(i).orEmpty(), leading = most > 0 && option.votes == most)
+                },
+                canEnd = current.outgoing && !poll.ended && current.status != MessageStatus.Sending && current.status != MessageStatus.Failed,
+            ),
+            onBack = onBack,
+            onEnd = { client.endPoll(current.id) },
         )
     }
 

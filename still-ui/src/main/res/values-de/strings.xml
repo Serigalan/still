@@ -136,4 +136,14 @@
     <string name="poll_final_results">Umfrage · Endergebnis</string>
     <string name="end_poll">Umfrage beenden</string>
     <string name="tap_again_to_end">Erneut tippen zum Beenden</string>
+    <string name="poll_no_votes">Keine Stimmen</string>
+    <string name="poll_view_votes">Stimmen ansehen</string>
+    <string name="poll_view_results">Ergebnisse ansehen</string>
+    <string name="poll_details">Umfragedetails</string>
+    <string name="poll_results">Umfrageergebnisse</string>
+    <string name="poll_winner">Meiste Stimmen</string>
+    <plurals name="poll_votes">
+        <item quantity="one">%1$d Stimme</item>
+        <item quantity="other">%1$d Stimmen</item>
+    </plurals>
 </resources>

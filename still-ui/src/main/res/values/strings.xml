@@ -136,4 +136,14 @@
     <string name="poll_final_results">Poll · Final results</string>
     <string name="end_poll">End poll</string>
     <string name="tap_again_to_end">Tap again to end</string>
+    <string name="poll_no_votes">No votes</string>
+    <string name="poll_view_votes">View votes</string>
+    <string name="poll_view_results">View results</string>
+    <string name="poll_details">Poll details</string>
+    <string name="poll_results">Poll results</string>
+    <string name="poll_winner">Most votes</string>
+    <plurals name="poll_votes">
+        <item quantity="one">%1$d vote</item>
+        <item quantity="other">%1$d votes</item>
+    </plurals>
 </resources>
