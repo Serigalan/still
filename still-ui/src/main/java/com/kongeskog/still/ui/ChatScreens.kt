@@ -804,6 +804,15 @@ fun ChatActionsScreen(
     }
 }
 
+/** What can be done with a file in a conversation: show it in another app, or keep a copy. */
+@Composable
+fun FileActionsScreen(name: String, onBack: () -> Unit, onView: () -> Unit, onSave: () -> Unit) {
+    Screen(name, onBack) {
+        ListRow(stringResource(R.string.view_file), onClick = onView)
+        ListRow(stringResource(R.string.save_file), onClick = onSave)
+    }
+}
+
 /** What can be added to a conversation. */
 @Composable
 fun AttachScreen(onBack: () -> Unit, onPhoto: () -> Unit, onFile: () -> Unit, /** Null where polls are not offered. */ onPoll: (() -> Unit)?) {

@@ -97,6 +97,7 @@ import com.kongeskog.still.ui.PhotoScreen
 import com.kongeskog.still.ui.PollOptionUi
 import com.kongeskog.still.ui.ChatActionsScreen
 import com.kongeskog.still.ui.ChatActionsUi
+import com.kongeskog.still.ui.FileActionsScreen
 import com.kongeskog.still.ui.PollUi
 import com.kongeskog.still.ui.PollVotesOption
 import com.kongeskog.still.ui.PollVotesScreen
@@ -134,6 +135,7 @@ private sealed interface Nav {
     data object Archived : Nav
     data object NewGroup : Nav
     data class Photo(val path: String) : Nav
+    data class FileActions(val file: com.kongeskog.still.bridge.ChatAttachment) : Nav
     data object Contacts : Nav
     data class Settings(val page: SettingsPage) : Nav
     data object Scan : Nav
@@ -549,6 +551,7 @@ class MainActivity : ComponentActivity() {
                 onDetails = { push(Nav.Details(top.thread)) },
                 onMessage = { push(Nav.Message(top.thread, it)) },
                 onPhoto = { push(Nav.Photo(it)) },
+                onFile = { push(Nav.FileActions(it)) },
                 onAttach = { push(Nav.Attach(top.thread)) },
                 onPollVotes = { push(Nav.PollVotes(top.thread, it)) },
             )
@@ -584,6 +587,12 @@ class MainActivity : ComponentActivity() {
                 pop() // to the conversation
             }
             is Nav.Photo -> PhotoScreen(top.path, onBack = pop)
+            is Nav.FileActions -> FileActionsScreen(
+                top.file.name.ifBlank { getString(com.kongeskog.still.ui.R.string.file) },
+                onBack = pop,
+                onView = { pop(); viewAttachment(client, top.file) },
+                onSave = { pop(); saveAttachment(client, top.file) },
+            )
             is Nav.Message -> MessagePage(
                 client, top, settings, onBack = pop,
                 onReply = { editing = null; reply = top.thread to top.message; pop() },
@@ -806,6 +815,38 @@ class MainActivity : ComponentActivity() {
     private var lastContacts: List<com.kongeskog.still.bridge.Contact>? = null
     private var lastArchived: List<com.kongeskog.still.bridge.ThreadSummary>? = null
 
+    /** Hands a downloaded file to whichever app can show it. */
+    private fun viewAttachment(client: SignalClient, file: com.kongeskog.still.bridge.ChatAttachment) {
+        val path = file.path ?: return
+        lifecycleScope.launch {
+            val ephemeral = path.endsWith(".stla")
+            val target = if (ephemeral) {
+                withContext(Dispatchers.IO) { client.materializeAttachmentTemp(path, file.name) }
+            } else {
+                File(path)
+            }
+            if (target != null) launchFileViewer(this@MainActivity, target, file.contentType, ephemeral)
+        }
+    }
+
+    /** Keeps a copy of a downloaded file in the shared Download folder, as Signal's "Save" does. */
+    private fun saveAttachment(client: SignalClient, file: com.kongeskog.still.bridge.ChatAttachment) {
+        val path = file.path ?: return
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val ephemeral = path.endsWith(".stla")
+                val source = if (ephemeral) client.materializeAttachmentTemp(path, file.name) else File(path)
+                try {
+                    source != null && saveToDownloads(this@MainActivity, source, file.name, file.contentType)
+                } finally {
+                    if (ephemeral) source?.delete()
+                }
+            }
+            val text = if (saved) com.kongeskog.still.ui.R.string.file_saved else com.kongeskog.still.ui.R.string.file_not_saved
+            android.widget.Toast.makeText(this@MainActivity, getString(text), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     @Composable
     private fun Conversation(
         client: SignalClient, id: Long, settings: Settings,
@@ -813,6 +854,7 @@ class MainActivity : ComponentActivity() {
         inCall: Boolean = false,
         replyTo: Long?, onReplyDone: () -> Unit, editing: Long?, onEditDone: () -> Unit,
         onBack: () -> Unit, onDetails: () -> Unit, onMessage: (Long) -> Unit, onPhoto: (String) -> Unit,
+        onFile: (com.kongeskog.still.bridge.ChatAttachment) -> Unit,
         onAttach: () -> Unit,
         onPollVotes: (Long) -> Unit,
     ) {
@@ -915,15 +957,7 @@ class MainActivity : ComponentActivity() {
                     path == null -> client.download(attachmentId)
                     file.kind == AttachmentKind.Photo -> onPhoto(path)
                     file.kind == AttachmentKind.Voice -> player.toggle(lifecycleScope, attachmentId, path, client::readAttachmentBytes)
-                    else -> lifecycleScope.launch {
-                        val ephemeral = path.endsWith(".stla")
-                        val target = if (ephemeral) {
-                            withContext(Dispatchers.IO) { client.materializeAttachmentTemp(path, file.name) }
-                        } else {
-                            File(path)
-                        }
-                        if (target != null) launchFileViewer(this@MainActivity, target, file.contentType, ephemeral)
-                    }
+                    else -> onFile(file)
                 }
             },
             onAttach = onAttach,

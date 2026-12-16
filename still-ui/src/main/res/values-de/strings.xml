@@ -152,4 +152,8 @@
     <string name="unpin_chat">Lösen</string>
     <string name="unarchive">Dearchivieren</string>
     <string name="delete">Löschen</string>
+    <string name="view_file">Anzeigen</string>
+    <string name="save_file">Speichern</string>
+    <string name="file_saved">In „Download“ gespeichert</string>
+    <string name="file_not_saved">Die Datei konnte nicht gespeichert werden</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.kongeskog.still
 
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.media.MediaDataSource
@@ -171,6 +172,34 @@ fun launchFileViewer(context: Context, file: File, contentType: String, ephemera
 } catch (_: Exception) {
     if (ephemeral) file.delete()
     false
+}
+
+/**
+ * Copies a file into the shared Download folder under its own name; if that name is taken, the
+ * system adds a number. No permission is needed for files the app adds there itself.
+ */
+fun saveToDownloads(context: Context, source: File, name: String, contentType: String): Boolean {
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, name.replace('/', '_').ifBlank { "file" })
+        put(MediaStore.Downloads.MIME_TYPE, contentType.ifBlank { "application/octet-stream" })
+        put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val uri = try {
+        resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+    } catch (_: Exception) {
+        null
+    } ?: return false
+    return try {
+        val out = resolver.openOutputStream(uri) ?: throw IllegalStateException("no output")
+        out.use { sink -> FileInputStream(source).use { it.copyTo(sink) } }
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        true
+    } catch (e: Exception) {
+        Log.w("Still", "Could not save attachment: ${e.javaClass.simpleName}")
+        runCatching { resolver.delete(uri, null, null) }
+        false
+    }
 }
 
 /** Records one voice note at a time, in the AAC format Signal uses for them. */

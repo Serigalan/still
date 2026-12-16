@@ -152,4 +152,8 @@
     <string name="unpin_chat">Unpin</string>
     <string name="unarchive">Unarchive</string>
     <string name="delete">Delete</string>
+    <string name="view_file">View</string>
+    <string name="save_file">Save</string>
+    <string name="file_saved">Saved to Download</string>
+    <string name="file_not_saved">Could not save the file</string>
 </resources>
