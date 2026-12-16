@@ -3,6 +3,7 @@ package com.kongeskog.still
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.app.KeyguardManager
 import android.os.Bundle
 import android.view.KeyEvent
 import com.kongeskog.still.bridge.ConnectionService
@@ -479,6 +480,10 @@ class MainActivity : ComponentActivity() {
                 )
                 return
             }
+            // As the phone app decides it: whether the phone is locked when the call starts ringing.
+            val ringingLocked = remember(call.phase == CallPhase.Incoming) {
+                call.phase == CallPhase.Incoming && getSystemService(KeyguardManager::class.java).isKeyguardLocked
+            }
             val minimize: (() -> Unit)? = if (call.phase == CallPhase.Incoming) null else ({ callMinimized = true; pickingAudio = false })
             BackHandler { minimize?.invoke() }
             CallScreen(
@@ -490,6 +495,7 @@ class MainActivity : ComponentActivity() {
                     audioKind = call.audioRoute.kind.toUi(),
                     audioLabel = audioRouteLabel(call.audioRoute),
                     hasMultipleAudio = hasMultipleAudio,
+                    locked = ringingLocked,
                 ),
                 onAnswer = { withMicrophone(client::acceptCall) },
                 onEnd = client::endCall,

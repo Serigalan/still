@@ -69,6 +69,22 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.sp
 import com.mudita.mmd.components.buttons.OutlinedButtonMMD
 import com.mudita.mmd.components.divider.HorizontalDividerMMD
@@ -887,6 +903,8 @@ data class CallUi(
     val audioLabel: String = "",
     /** True when Bluetooth or wired headphones are connected in addition to phone and speaker. */
     val hasMultipleAudio: Boolean = false,
+    /** Ringing over the lock screen: answered with the slider, as the Kompakt's phone does there. */
+    val locked: Boolean = false,
 )
 
 /**
@@ -921,7 +939,9 @@ fun CallScreen(
         )
         TextMMD("Signal", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.weight(1f))
-        if (state.incoming) {
+        if (state.incoming && state.locked) {
+            AnswerSlider(onAnswer = onAnswer, onDecline = onEnd)
+        } else if (state.incoming) {
             Row(Modifier.padding(bottom = 40.dp), verticalAlignment = Alignment.Top) {
                 CallButton(Icons.Phone, stringResource(R.string.decline), filled = false, lowered = true, onClick = onEnd)
                 Spacer(Modifier.width(104.dp))
@@ -988,6 +1008,80 @@ fun ActiveCallBar(name: String, status: String, onReturn: () -> Unit) {
             TextMMD(status, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
         }
         HorizontalDividerMMD(thickness = 2.dp)
+    }
+}
+
+/** How far the button must go, as a share of the way to either end, to answer or decline. */
+private const val SLIDER_THRESHOLD = 0.7f
+
+/**
+ * The Kompakt phone's answer slider for a call that rings while the phone is locked: a dashed
+ * pill with "Decline" on the left, "Accept" on the right and the round answer button between
+ * them. The button must be dragged, from the button itself, most of the way to one end; a tap
+ * or a short push does nothing, so a call is not answered in a pocket. Let go early and the
+ * button is back in the middle at once, without animation.
+ */
+@Composable
+private fun AnswerSlider(onAnswer: () -> Unit, onDecline: () -> Unit) {
+    val density = LocalDensity.current
+    val accept = stringResource(R.string.accept)
+    val decline = stringResource(R.string.decline)
+    var offset by remember { mutableStateOf(0f) }
+    BoxWithConstraints(
+        Modifier
+            .padding(start = 16.dp, end = 16.dp, bottom = 96.dp)
+            .fillMaxWidth()
+            .heightIn(min = 90.dp)
+            .drawBehind {
+                val stroke = 2.dp.toPx()
+                drawRoundRect(
+                    Color.Black,
+                    topLeft = Offset(stroke / 2, stroke / 2),
+                    size = Size(size.width - stroke, size.height - stroke),
+                    cornerRadius = CornerRadius(44.dp.toPx()),
+                    style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx()))),
+                )
+            }
+            .padding(5.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$accept, $decline"
+                customActions = listOf(
+                    CustomAccessibilityAction(accept) { onAnswer(); true },
+                    CustomAccessibilityAction(decline) { onDecline(); true },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        // From the middle to either end, less a small gap, as the phone app measures it.
+        val travel = with(density) { (maxWidth / 2 - 40.dp - 4.dp).toPx() }.coerceAtLeast(1f)
+        val label = MaterialTheme.typography.bodyLarge.copy(fontSize = 21.sp, fontWeight = FontWeight.Medium)
+        // Each label centred in the room between its end and the button, as in the phone app.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { TextMMD(decline, style = label, maxLines = 1) }
+            Spacer(Modifier.width(80.dp))
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { TextMMD(accept, style = label, maxLines = 1) }
+        }
+        Box(
+            Modifier
+                .offset { IntOffset(offset.roundToInt(), 0) }
+                .size(80.dp)
+                .background(Color.Black, CircleShape)
+                .draggable(
+                    state = rememberDraggableState { delta -> offset = (offset + delta).coerceIn(-travel, travel) },
+                    orientation = Orientation.Horizontal,
+                    onDragStopped = {
+                        val share = offset / travel
+                        offset = 0f
+                        when {
+                            share >= SLIDER_THRESHOLD -> onAnswer()
+                            share <= -SLIDER_THRESHOLD -> onDecline()
+                        }
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Phone, null, Modifier.size(36.dp), tint = Color.White)
+        }
     }
 }
 
