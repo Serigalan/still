@@ -98,6 +98,7 @@ import com.kongeskog.still.ui.PollOptionUi
 import com.kongeskog.still.ui.ChatActionsScreen
 import com.kongeskog.still.ui.ChatActionsUi
 import com.kongeskog.still.ui.FileActionsScreen
+import com.kongeskog.still.ui.PdfScreen
 import com.kongeskog.still.ui.PollUi
 import com.kongeskog.still.ui.PollVotesOption
 import com.kongeskog.still.ui.PollVotesScreen
@@ -136,6 +137,7 @@ private sealed interface Nav {
     data object NewGroup : Nav
     data class Photo(val path: String) : Nav
     data class FileActions(val file: com.kongeskog.still.bridge.ChatAttachment) : Nav
+    data class Pdf(val file: com.kongeskog.still.bridge.ChatAttachment) : Nav
     data object Contacts : Nav
     data class Settings(val page: SettingsPage) : Nav
     data object Scan : Nav
@@ -590,9 +592,31 @@ class MainActivity : ComponentActivity() {
             is Nav.FileActions -> FileActionsScreen(
                 top.file.name.ifBlank { getString(com.kongeskog.still.ui.R.string.file) },
                 onBack = pop,
-                onView = { pop(); viewAttachment(client, top.file) },
+                onView = {
+                    pop()
+                    if (isPdf(top.file)) push(Nav.Pdf(top.file)) else viewAttachment(client, top.file)
+                },
                 onSave = { pop(); saveAttachment(client, top.file) },
             )
+            is Nav.Pdf -> {
+                val attachment = top.file
+                // Kept encrypted on the phone: shown from a decrypted copy that goes with the screen.
+                val file by produceState<File?>(null, attachment) {
+                    val path = attachment.path ?: return@produceState
+                    val ephemeral = path.endsWith(".stla")
+                    val opened = if (ephemeral) withContext(Dispatchers.IO) { client.materializeAttachmentTemp(path, attachment.name) } else File(path)
+                    if (opened == null) {
+                        pop()
+                        return@produceState
+                    }
+                    value = opened
+                    awaitDispose { if (ephemeral) opened.delete() }
+                }
+                PdfScreen(
+                    attachment.name.ifBlank { getString(com.kongeskog.still.ui.R.string.file) }, file, onBack = pop,
+                    onCannotShow = { pop(); viewAttachment(client, attachment) },
+                )
+            }
             is Nav.Message -> MessagePage(
                 client, top, settings, onBack = pop,
                 onReply = { editing = null; reply = top.thread to top.message; pop() },
@@ -814,6 +838,10 @@ class MainActivity : ComponentActivity() {
     private val drafts = HashMap<Long, String>()
     private var lastContacts: List<com.kongeskog.still.bridge.Contact>? = null
     private var lastArchived: List<com.kongeskog.still.bridge.ThreadSummary>? = null
+
+    /** Shown by Still itself rather than handed to another app. */
+    private fun isPdf(file: com.kongeskog.still.bridge.ChatAttachment) =
+        file.contentType.equals("application/pdf", ignoreCase = true) || file.name.endsWith(".pdf", ignoreCase = true)
 
     /** Hands a downloaded file to whichever app can show it. */
     private fun viewAttachment(client: SignalClient, file: com.kongeskog.still.bridge.ChatAttachment) {
