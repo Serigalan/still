@@ -106,7 +106,9 @@ fun ConversationListScreen(
                 // A new account's first screen: say why it is empty and where to start.
                 TextMMD(stringResource(R.string.no_conversations_yet_tap_to_write_to_som), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
             }
-            LazyColumn(Modifier.fillMaxSize()) {
+            val pageList = rememberLazyListState()
+            PagedByKeys(pageList)
+            LazyColumn(Modifier.fillMaxSize(), state = pageList) {
                 items(threads.size, key = { threads[it].id }) { i ->
                     val thread = threads[i]
                     val unread = thread.unread > 0
@@ -241,6 +243,8 @@ fun ConversationScreen(
     onSend: ((String) -> Unit)?,
 ) {
     val list = rememberLazyListState()
+    // Laid out from the bottom: forward, down the screen, is towards newer messages.
+    PagedByKeys(list, reversed = true)
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     // A tap on the messages closes the keyboard; a drag still scrolls.
@@ -746,7 +750,9 @@ data class PollVotesUi(
 fun PollVotesScreen(state: PollVotesUi, onBack: () -> Unit, onEnd: () -> Unit) {
     var ending by remember { mutableStateOf(false) }
     Screen(stringResource(if (state.ended) R.string.poll_results else R.string.poll_details), onBack) {
-        LazyColumn(Modifier.fillMaxSize()) {
+        val pageList = rememberLazyListState()
+        PagedByKeys(pageList)
+        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
             item {
                 TextMMD(stringResource(R.string.question), Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp), style = MaterialTheme.typography.bodySmall)
                 TextMMD(state.question, Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -836,7 +842,9 @@ fun NewPollScreen(onBack: () -> Unit, onSend: (question: String, options: List<S
     var allowMultiple by remember { mutableStateOf(false) }
     val filled = options.map { it.trim() }.filter { it.isNotEmpty() }
     Screen(stringResource(R.string.create_poll), onBack) {
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        val pageScroll = rememberScrollState()
+        PagedByKeys(pageScroll)
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(pageScroll)) {
             PollField(question, stringResource(R.string.question)) { question = it }
             options.forEachIndexed { i, text ->
                 PollField(text, stringResource(R.string.option_n, i + 1)) { changed ->
@@ -951,7 +959,9 @@ fun CallScreen(
 @Composable
 fun CallAudioScreen(options: List<CallAudioOption>, selectedId: Int, onSelect: (Int) -> Unit, onBack: () -> Unit) {
     Screen(stringResource(R.string.audio), onBack) {
-        LazyColumn(Modifier.fillMaxSize()) {
+        val pageList = rememberLazyListState()
+        PagedByKeys(pageList)
+        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
             items(options.size, key = { options[it].id }) { i ->
                 val option = options[i]
                 ChoiceRow(option.label, option.id == selectedId) { onSelect(option.id) }

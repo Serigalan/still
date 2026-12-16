@@ -59,8 +59,10 @@ sealed interface LinkUi {
 @Composable
 fun LinkScreen(state: LinkUi, onBack: () -> Unit, onRetry: () -> Unit) {
     Screen(stringResource(R.string.link_to_signal), onBack) {
+        val pageScroll = rememberScrollState()
+        PagedByKeys(pageScroll)
         Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(pageScroll).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

@@ -157,4 +157,8 @@
     <string name="file_saved">In „Download“ gespeichert</string>
     <string name="file_not_saved">Die Datei konnte nicht gespeichert werden</string>
     <string name="page_of">Seite %1$d von %2$d</string>
+    <string name="page_keys_off">Aus</string>
+    <string name="page_keys_down_forward">Leiser = weiter</string>
+    <string name="page_keys_up_forward">Lauter = weiter</string>
+    <string name="volume_keys">Lautstärketasten</string>
 </resources>

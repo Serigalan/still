@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import com.kongeskog.still.bridge.ConnectionService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -99,6 +100,8 @@ import com.kongeskog.still.ui.ChatActionsScreen
 import com.kongeskog.still.ui.ChatActionsUi
 import com.kongeskog.still.ui.FileActionsScreen
 import com.kongeskog.still.ui.PdfScreen
+import com.kongeskog.still.ui.PageKeys
+import com.kongeskog.still.ui.PageKeysMode
 import com.kongeskog.still.ui.PollUi
 import com.kongeskog.still.ui.PollVotesOption
 import com.kongeskog.still.ui.PollVotesScreen
@@ -115,6 +118,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class Page { Welcome, Link, Checks }
+
+private const val PAGE_KEYS_PREFS = "still_page_keys"
+private const val PAGE_KEYS_MODE = "mode"
 
 /** Messages loaded per step of "Load earlier". */
 private const val PAGE = 60
@@ -190,6 +196,38 @@ class MainActivity : ComponentActivity() {
     private var resumed = false
     private val recorder by lazy { VoiceRecorder(this) }
     private val player = VoicePlayer()
+
+    /** Which volume key pages forward. Kept on this phone only, like the ringtone. */
+    private val pageKeysMode by lazy {
+        val stored = getSharedPreferences(PAGE_KEYS_PREFS, MODE_PRIVATE).getString(PAGE_KEYS_MODE, null)
+        mutableStateOf(PageKeysMode.entries.firstOrNull { it.name == stored } ?: PageKeysMode.DownForward)
+    }
+
+    private fun setPageKeys(mode: PageKeysMode) {
+        getSharedPreferences(PAGE_KEYS_PREFS, MODE_PRIVATE).edit().putString(PAGE_KEYS_MODE, mode.name).apply()
+        pageKeysMode.value = mode
+    }
+
+    /**
+     * The volume keys page through the screen on top, as reading apps on the Kompakt do. They stay
+     * volume keys in a call, while it rings, while a voice note plays, and where nothing pages.
+     * Both the press and the release are taken, so the volume panel does not appear.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val down = event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        val volumeKey = down || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        val mode = pageKeysMode.value
+        if (volumeKey && mode != PageKeysMode.Off && PageKeys.active && !volumeInUse()) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                PageKeys.page(forward = if (mode == PageKeysMode.DownForward) down else !down)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun volumeInUse(): Boolean =
+        player.playing.value != null || SignalClient.get(this).call.value.phase != CallPhase.Idle
     /** The conversation a picked photo or file is for; set just before the picker opens. */
     private var attachTo: Long? = null
     /** Navigation (such as leaving the attach menu) run once a file is picked. */
@@ -1256,6 +1294,7 @@ class MainActivity : ComponentActivity() {
             }
             override fun enterSends(on: Boolean) = client.update { it.copy(enterSends = on) }
             override fun largeText(on: Boolean) = client.update { it.copy(largeText = on) }
+            override fun pageKeys(mode: PageKeysMode) = setPageKeys(mode)
             override fun checks() = onChecks()
             override fun transferHistory() = onRelink()
             override fun makeMain() = onMakeMain()
@@ -1295,6 +1334,7 @@ class MainActivity : ComponentActivity() {
                 ringtoneUri = ringtoneSel.uri,
                 systemRingtones = systemRingtones,
                 enterSends = settings.enterSends, largeText = settings.largeText,
+                pageKeys = pageKeysMode.value,
             ),
             actions, onBack, onOpen,
         )

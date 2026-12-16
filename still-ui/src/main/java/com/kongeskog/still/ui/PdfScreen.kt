@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -103,6 +105,24 @@ fun PdfScreen(title: String, file: File?, onBack: () -> Unit, onCannotShow: () -
             info.visibleItemsInfo.maxByOrNull { item ->
                 minOf(item.offset + item.size, info.viewportEndOffset) - maxOf(item.offset, info.viewportStartOffset)
             }?.index ?: 0
+        }
+    }
+    // A page at a time: a page taller than the screen is first shown to its end.
+    val overlap = with(LocalDensity.current) { 48.dp.toPx() }
+    PagedByKeys { forward ->
+        val info = list.layoutInfo
+        val start = info.viewportStartOffset
+        val end = info.viewportEndOffset
+        val shown = info.visibleItemsInfo.firstOrNull { it.index == current } ?: return@PagedByKeys
+        val step = (end - start - overlap).coerceAtLeast((end - start) / 2f)
+        if (forward) {
+            val hidden = shown.offset + shown.size - end
+            if (hidden > 1) list.scrollBy(minOf(step, hidden.toFloat()))
+            else if (current + 1 < info.totalItemsCount) list.scrollToItem(current + 1)
+        } else {
+            val hidden = start - shown.offset
+            if (hidden > 1) list.scrollBy(-minOf(step, hidden.toFloat()))
+            else if (current > 0) list.scrollToItem(current - 1)
         }
     }
     val doc = pages

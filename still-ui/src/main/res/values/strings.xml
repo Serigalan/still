@@ -157,4 +157,8 @@
     <string name="file_saved">Saved to Download</string>
     <string name="file_not_saved">Could not save the file</string>
     <string name="page_of">Page %1$d of %2$d</string>
+    <string name="page_keys_off">Off</string>
+    <string name="page_keys_down_forward">Volume down: next</string>
+    <string name="page_keys_up_forward">Volume up: next</string>
+    <string name="volume_keys">Volume keys</string>
 </resources>

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.text.TextMMD
 import com.mudita.mmd.components.text_field.TextFieldMMD
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.Modifier
 
 data class ContactItem(val id: Long, val name: String, val number: String?)
@@ -43,7 +44,9 @@ fun ContactsScreen(
             textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
             placeholder = { TextMMD(stringResource(R.string.search), style = MaterialTheme.typography.bodyLarge) },
         )
-        LazyColumn(Modifier.fillMaxSize()) {
+        val pageList = rememberLazyListState()
+        PagedByKeys(pageList)
+        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
             if (onNewGroup != null && query.isBlank()) item(key = "group") { NavRow(stringResource(R.string.new_group), onClick = onNewGroup) }
             items(shown.size, key = { shown[it].id }) { i ->
                 val contact = shown[i]
@@ -65,7 +68,9 @@ fun NewGroupScreen(contacts: List<ContactItem>, busy: Boolean, onBack: () -> Uni
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
             placeholder = { TextMMD(stringResource(R.string.group_name), style = MaterialTheme.typography.bodyLarge) },
         )
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        val pageList = rememberLazyListState()
+        PagedByKeys(pageList)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = pageList) {
             items(contacts.size, key = { contacts[it].id }) { i ->
                 val contact = contacts[i]
                 ChoiceRow(contact.name, contact.id in picked) { picked = if (contact.id in picked) picked - contact.id else picked + contact.id }
@@ -104,7 +109,9 @@ fun DetailsScreen(
     var confirming by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     Screen(state.title, onBack, state.label) {
-        LazyColumn(Modifier.fillMaxSize()) {
+        val pageList = rememberLazyListState()
+        PagedByKeys(pageList)
+        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
             item {
                 NavRow(stringResource(R.string.send_file), onClick = onSendFile)
                 if (state.isGroup && state.canEdit) NavRow(stringResource(R.string.group_name), state.title, onRename)
@@ -164,7 +171,9 @@ fun SearchScreen(results: List<SearchItem>, onBack: () -> Unit, onQuery: (String
             textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
             placeholder = { TextMMD(stringResource(R.string.search_messages), style = MaterialTheme.typography.bodyLarge) },
         )
-        LazyColumn(Modifier.fillMaxSize()) {
+        val pageList = rememberLazyListState()
+        PagedByKeys(pageList)
+        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
             items(results.size, key = { results[it].messageId }) { i ->
                 val hit = results[i]
                 ListRow(hit.title, hit.body, onClick = { onOpen(hit.threadId) }) { TextMMD(hit.time, style = MaterialTheme.typography.bodySmall) }
@@ -179,7 +188,9 @@ val TIMER_CHOICES = listOf(0, 30, 300, 3600, 28800, 86400, 604800, 2419200)
 @Composable
 fun TimerScreen(current: Int, format: (Int) -> String, onBack: () -> Unit, onPick: (Int) -> Unit) {
     Screen(stringResource(R.string.disappearing_messages), onBack) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        val pageScroll = rememberScrollState()
+        PagedByKeys(pageScroll)
+        Column(Modifier.fillMaxSize().verticalScroll(pageScroll)) {
             (TIMER_CHOICES + current).distinct().sorted().forEach { seconds ->
                 ChoiceRow(format(seconds), seconds == current) { onPick(seconds) }
             }
@@ -249,7 +260,7 @@ fun LinkConfirmScreen(
     }
 }
 
-enum class SettingsPage { Main, Account, Devices, Privacy, Notifications, Ringtone, Chats, About }
+enum class SettingsPage { Main, Account, Devices, Privacy, Notifications, Ringtone, Chats, PageKeys, About }
 
 /** One other device on the account, as the Linked devices screen shows it. */
 data class DeviceRow(val id: Int, val name: String, val lastSeen: String)
@@ -278,6 +289,7 @@ data class SettingsUi(
     val ringtoneUri: String? = null,
     val systemRingtones: List<RingtoneOption> = emptyList(),
     val enterSends: Boolean, val largeText: Boolean,
+    val pageKeys: PageKeysMode = PageKeysMode.DownForward,
 )
 
 interface SettingsActions {
@@ -290,6 +302,7 @@ interface SettingsActions {
     fun ringtoneSystem(uri: String, title: String)
     fun enterSends(on: Boolean)
     fun largeText(on: Boolean)
+    fun pageKeys(mode: PageKeysMode)
     fun checks()
     fun transferHistory()
     fun makeMain()
@@ -309,10 +322,13 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
         SettingsPage.Notifications -> stringResource(R.string.notifications)
         SettingsPage.Ringtone -> stringResource(R.string.call_ringtone)
         SettingsPage.Chats -> stringResource(R.string.chats)
+        SettingsPage.PageKeys -> stringResource(R.string.volume_keys)
         SettingsPage.About -> stringResource(R.string.about)
     }
     Screen(title, onBack) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        val pageScroll = rememberScrollState()
+        PagedByKeys(pageScroll)
+        Column(Modifier.fillMaxSize().verticalScroll(pageScroll)) {
             when (page) {
                 SettingsPage.Main -> {
                     NavRow(stringResource(R.string.account), state.number) { onOpen(SettingsPage.Account) }
@@ -395,6 +411,10 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                 SettingsPage.Chats -> {
                     SwitchRow(stringResource(R.string.large_text), state.largeText, actions::largeText)
                     SwitchRow(stringResource(R.string.enter_key_sends), state.enterSends, actions::enterSends)
+                    NavRow(stringResource(R.string.volume_keys), stringResource(pageKeysLabel(state.pageKeys))) { onOpen(SettingsPage.PageKeys) }
+                }
+                SettingsPage.PageKeys -> PageKeysMode.entries.forEach { mode ->
+                    ChoiceRow(stringResource(pageKeysLabel(mode)), state.pageKeys == mode) { actions.pageKeys(mode) }
                 }
                 SettingsPage.About -> {
                     ListRow("Still", state.version)
@@ -404,4 +424,10 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
             }
         }
     }
+}
+
+private fun pageKeysLabel(mode: PageKeysMode) = when (mode) {
+    PageKeysMode.Off -> R.string.page_keys_off
+    PageKeysMode.DownForward -> R.string.page_keys_down_forward
+    PageKeysMode.UpForward -> R.string.page_keys_up_forward
 }
