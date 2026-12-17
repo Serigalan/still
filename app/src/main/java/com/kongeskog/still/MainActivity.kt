@@ -227,6 +227,26 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /**
+     * Turned-on accessibility services that filter key presses. They get every key before any app,
+     * and apps that put shortcuts on the volume keys work this way; Still cannot tell which keys
+     * they keep, only that they can.
+     */
+    private fun keyCatchers(): List<String> {
+        resumes.value
+        val manager = getSystemService(android.view.accessibility.AccessibilityManager::class.java) ?: return emptyList()
+        val filter = android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        return manager.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .filter { it.flags and filter != 0 }
+            .map { info ->
+                val service = info.resolveInfo
+                runCatching { service.loadLabel(packageManager).toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: service.serviceInfo.packageName
+            }
+            .distinct()
+            .sorted()
+    }
+
     private fun volumeInUse(): Boolean =
         player.playing.value != null || SignalClient.get(this).call.value.phase != CallPhase.Idle
     /** The conversation a picked photo or file is for; set just before the picker opens. */
@@ -1301,6 +1321,9 @@ class MainActivity : ComponentActivity() {
             override fun enterSends(on: Boolean) = client.update { it.copy(enterSends = on) }
             override fun largeText(on: Boolean) = client.update { it.copy(largeText = on) }
             override fun pageKeys(mode: PageKeysMode) = setPageKeys(mode)
+            override fun accessibilitySettings() {
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            }
             override fun checks() = onChecks()
             override fun transferHistory() = onRelink()
             override fun makeMain() = onMakeMain()
@@ -1341,6 +1364,7 @@ class MainActivity : ComponentActivity() {
                 systemRingtones = systemRingtones,
                 enterSends = settings.enterSends, largeText = settings.largeText,
                 pageKeys = pageKeysMode.value,
+                keyCatchers = if (page == SettingsPage.PageKeys || page == SettingsPage.PageKeysHelp) keyCatchers() else emptyList(),
             ),
             actions, onBack, onOpen,
         )

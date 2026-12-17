@@ -158,7 +158,15 @@
     <string name="file_not_saved">Could not save the file</string>
     <string name="page_of">Page %1$d of %2$d</string>
     <string name="page_keys_off">Off</string>
-    <string name="page_keys_down_forward">Volume down: next</string>
-    <string name="page_keys_up_forward">Volume up: next</string>
+    <string name="page_keys_down_forward">Volume down: scroll down</string>
+    <string name="page_keys_up_forward">Volume down: scroll up</string>
     <string name="volume_keys">Volume keys</string>
+    <string name="page_keys_trouble">Scrolling doesn\'t work?</string>
+    <string name="page_keys_trouble_explain">Other apps can take the volume keys before Still does, for example to put shortcuts on them. Then a press shows the volume, and Still does not scroll.</string>
+    <string name="page_keys_catchers">These apps can take key presses:</string>
+    <string name="page_keys_catchers_fix">Free the volume keys in that app, or turn off its accessibility service.</string>
+    <string name="page_keys_no_catchers">No app can take key presses right now.</string>
+    <string name="page_keys_in_use">During a call and while a voice note plays, the keys always set the volume.</string>
+    <string name="accessibility_settings">Accessibility</string>
+    <string name="page_keys_because_of">Because of %1$s?</string>
 </resources>

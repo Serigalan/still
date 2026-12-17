@@ -158,7 +158,15 @@
     <string name="file_not_saved">Die Datei konnte nicht gespeichert werden</string>
     <string name="page_of">Seite %1$d von %2$d</string>
     <string name="page_keys_off">Aus</string>
-    <string name="page_keys_down_forward">Leiser = weiter</string>
-    <string name="page_keys_up_forward">Lauter = weiter</string>
+    <string name="page_keys_down_forward">Leiser = Scrollen nach unten</string>
+    <string name="page_keys_up_forward">Leiser = Scrollen nach oben</string>
     <string name="volume_keys">Lautstärketasten</string>
+    <string name="page_keys_trouble">Scrollen funktioniert nicht?</string>
+    <string name="page_keys_trouble_explain">Andere Apps können die Lautstärketasten vor Still abfangen, etwa um Schnellfunktionen darauf zu legen. Dann zeigt ein Tastendruck die Lautstärke an, und Still scrollt nicht.</string>
+    <string name="page_keys_catchers">Diese Apps können Tasten abfangen:</string>
+    <string name="page_keys_catchers_fix">Gib die Lautstärketasten in der App frei oder schalte ihre Bedienungshilfe aus.</string>
+    <string name="page_keys_no_catchers">Gerade kann keine App Tasten abfangen.</string>
+    <string name="page_keys_in_use">Während eines Anrufs und beim Abspielen einer Sprachnachricht stellen die Tasten immer die Lautstärke ein.</string>
+    <string name="accessibility_settings">Bedienungshilfen</string>
+    <string name="page_keys_because_of">Wegen %1$s?</string>
 </resources>

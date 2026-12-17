@@ -260,7 +260,7 @@ fun LinkConfirmScreen(
     }
 }
 
-enum class SettingsPage { Main, Account, Devices, Privacy, Notifications, Ringtone, Chats, PageKeys, About }
+enum class SettingsPage { Main, Account, Devices, Privacy, Notifications, Ringtone, Chats, PageKeys, PageKeysHelp, About }
 
 /** One other device on the account, as the Linked devices screen shows it. */
 data class DeviceRow(val id: Int, val name: String, val lastSeen: String)
@@ -290,6 +290,8 @@ data class SettingsUi(
     val systemRingtones: List<RingtoneOption> = emptyList(),
     val enterSends: Boolean, val largeText: Boolean,
     val pageKeys: PageKeysMode = PageKeysMode.DownForward,
+    /** Apps that take key presses before any app does, which can keep the volume keys from Still. */
+    val keyCatchers: List<String> = emptyList(),
 )
 
 interface SettingsActions {
@@ -303,6 +305,8 @@ interface SettingsActions {
     fun enterSends(on: Boolean)
     fun largeText(on: Boolean)
     fun pageKeys(mode: PageKeysMode)
+    /** Opens the phone's accessibility settings, where such apps are turned off. */
+    fun accessibilitySettings()
     fun checks()
     fun transferHistory()
     fun makeMain()
@@ -322,7 +326,7 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
         SettingsPage.Notifications -> stringResource(R.string.notifications)
         SettingsPage.Ringtone -> stringResource(R.string.call_ringtone)
         SettingsPage.Chats -> stringResource(R.string.chats)
-        SettingsPage.PageKeys -> stringResource(R.string.volume_keys)
+        SettingsPage.PageKeys, SettingsPage.PageKeysHelp -> stringResource(R.string.volume_keys)
         SettingsPage.About -> stringResource(R.string.about)
     }
     Screen(title, onBack) {
@@ -413,8 +417,25 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                     SwitchRow(stringResource(R.string.enter_key_sends), state.enterSends, actions::enterSends)
                     NavRow(stringResource(R.string.volume_keys), stringResource(pageKeysLabel(state.pageKeys))) { onOpen(SettingsPage.PageKeys) }
                 }
-                SettingsPage.PageKeys -> PageKeysMode.entries.forEach { mode ->
-                    ChoiceRow(stringResource(pageKeysLabel(mode)), state.pageKeys == mode) { actions.pageKeys(mode) }
+                SettingsPage.PageKeys -> {
+                    PageKeysMode.entries.forEach { mode ->
+                        ChoiceRow(stringResource(pageKeysLabel(mode)), state.pageKeys == mode) { actions.pageKeys(mode) }
+                    }
+                    val catchers = state.keyCatchers.takeIf { it.isNotEmpty() }
+                        ?.let { stringResource(R.string.page_keys_because_of, it.joinToString(", ")) }
+                    NavRow(stringResource(R.string.page_keys_trouble), catchers) { onOpen(SettingsPage.PageKeysHelp) }
+                }
+                SettingsPage.PageKeysHelp -> {
+                    HelpText(stringResource(R.string.page_keys_trouble_explain))
+                    if (state.keyCatchers.isEmpty()) {
+                        HelpText(stringResource(R.string.page_keys_no_catchers))
+                    } else {
+                        HelpText(stringResource(R.string.page_keys_catchers))
+                        state.keyCatchers.forEach { ListRow(it) }
+                        HelpText(stringResource(R.string.page_keys_catchers_fix))
+                    }
+                    NavRow(stringResource(R.string.accessibility_settings), onClick = actions::accessibilitySettings)
+                    HelpText(stringResource(R.string.page_keys_in_use))
                 }
                 SettingsPage.About -> {
                     ListRow("Still", state.version)
@@ -425,6 +446,11 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
         }
     }
 }
+
+/** A paragraph of explanation between the rows of a settings page. */
+@Composable
+private fun HelpText(text: String) =
+    TextMMD(text, Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.bodyLarge)
 
 private fun pageKeysLabel(mode: PageKeysMode) = when (mode) {
     PageKeysMode.Off -> R.string.page_keys_off

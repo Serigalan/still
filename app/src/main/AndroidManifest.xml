@@ -7,6 +7,10 @@
 
     <queries>
         <package android:name="com.mudita.camera" />
+        <!-- To name the apps that can keep the volume keys from Still. -->
+        <intent>
+            <action android:name="android.accessibilityservice.AccessibilityService" />
+        </intent>
     </queries>
 
     <application
