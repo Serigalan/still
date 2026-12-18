@@ -2,6 +2,10 @@ package com.kongeskog.still
 
 import android.content.Intent
 import android.net.Uri
+import com.kongeskog.still.ui.ForwardTargetsScreen
+import com.kongeskog.still.ui.ForwardTargetUi
+import com.kongeskog.still.ui.ForwardPickScreen
+import com.kongeskog.still.ui.ForwardMessageUi
 import android.location.LocationListener
 import android.location.LocationManager
 import kotlinx.coroutines.flow.callbackFlow
@@ -203,6 +207,10 @@ private sealed interface Nav {
     /** A photo that can be viewed once; it is deleted when this screen closes. */
     data class ViewOnce(val path: String, val message: Long) : Nav
     data class Reactions(val message: Long) : Nav
+    /** Picking messages of a conversation to forward, starting from one. */
+    data class ForwardPick(val thread: Long, val message: Long) : Nav
+    /** Picking the conversations to forward [messages] to. */
+    data class ForwardTo(val thread: Long, val messages: List<Long>) : Nav
     /** Finding this phone's place to send it to a conversation. */
     data class Location(val thread: Long) : Nav
     data class MessageInfo(val message: Long) : Nav
@@ -871,6 +879,37 @@ class MainActivity : ComponentActivity() {
                 onEdit = { reply = null; editing = top.thread to top.message; pop() },
                 onReactions = { push(Nav.Reactions(top.message)) },
                 onInfo = { push(Nav.MessageInfo(top.message)) },
+                onForward = { pop(); push(Nav.ForwardPick(top.thread, top.message)) },
+            )
+            is Nav.ForwardPick -> {
+                val messages = lastMessages[top.thread].orEmpty().filter(::canForward)
+                ForwardPickScreen(
+                    messages.map { m ->
+                        ForwardMessageUi(m.id, messagePreview(m), m.sender ?: getString(com.kongeskog.still.bridge.R.string.label_you), fullTime(m.sentAt))
+                    },
+                    initial = top.message,
+                    onBack = pop,
+                    onNext = { picked -> push(Nav.ForwardTo(top.thread, picked)) },
+                )
+            }
+            is Nav.ForwardTo -> ForwardTargetsScreen(
+                threads.map { ForwardTargetUi(it.id, it.title) },
+                count = top.messages.size,
+                onBack = pop,
+                onSend = { targets ->
+                    scope.launch {
+                        val skipped = runCatching { client.forward(top.messages, targets) }.getOrElse { -1 }
+                        showNotice(
+                            when {
+                                skipped < 0 -> getString(R.string.app_not_sent)
+                                skipped == 0 -> getString(UiR.string.forwarded)
+                                else -> resources.getQuantityString(UiR.plurals.forward_skipped, skipped, skipped)
+                            },
+                        )
+                    }
+                    // Back to the conversation the messages came from.
+                    while (stack.lastOrNull() !is Nav.Chat && stack.size > 1) stack.removeAt(stack.lastIndex)
+                },
             )
             is Nav.Details -> DetailsPage(
                 client, top.thread, onBack = pop, onTimer = { push(Nav.Timer(top.thread)) }, onRename = { push(Nav.Rename(top.thread)) },
@@ -1677,7 +1716,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MessagePage(
         client: SignalClient, nav: Nav.Message, settings: Settings, onBack: () -> Unit, onReply: () -> Unit, onEdit: () -> Unit,
-        onReactions: () -> Unit, onInfo: () -> Unit,
+        onReactions: () -> Unit, onInfo: () -> Unit, onForward: () -> Unit,
     ) {
         var loaded by remember(nav.message) { mutableStateOf(false) }
         var message by remember(nav.message) { mutableStateOf<com.kongeskog.still.bridge.ChatMessage?>(null) }
@@ -1712,10 +1751,12 @@ class MainActivity : ComponentActivity() {
                 canSave = current.attachments.any { it.path != null && it.kind != AttachmentKind.Voice },
                 canOpenWith = current.attachments.any { it.path != null && it.kind == AttachmentKind.File },
                 reactions = current.reactions?.takeIf { it.isNotBlank() },
+                canForward = canForward(current),
             ),
             onBack = onBack,
             onReactions = onReactions,
             onInfo = onInfo,
+            onForward = onForward,
             onReact = { emoji -> client.react(current.id, emoji); onBack() },
             onReply = onReply,
             onEdit = onEdit,
@@ -1766,6 +1807,11 @@ class MainActivity : ComponentActivity() {
         val ui = MessageInfoUi(times, recipients)
         MessageInfoScreen(ui, onBack)
     }
+
+    /** Text or a file that can be sent on: not a poll, a view-once message or a line of news. */
+    private fun canForward(m: com.kongeskog.still.bridge.ChatMessage): Boolean =
+        !m.isEvent && m.poll == null && m.viewOnce == null && m.status != MessageStatus.Failed &&
+            (m.body.isNotBlank() || m.attachments.any { it.path != null })
 
     /** Opens a place in a map app on the phone; without one, the map on the web inside Still. */
     private fun showOnMap(point: GeoPoint, onLink: (String) -> Unit) {

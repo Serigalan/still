@@ -891,6 +891,18 @@ impl StillCore {
         }))
     }
 
+    /// Sends copies of messages to other conversations; returns how many files were left out
+    /// because they had not been downloaded.
+    pub fn forward(
+        &self,
+        message_ids: Vec<i64>,
+        thread_ids: Vec<i64>,
+    ) -> Result<u32, StillFfiError> {
+        self.inner
+            .forward(&message_ids, &thread_ids)
+            .map_err(to_ffi_err)
+    }
+
     /// Every draft kept.
     pub fn drafts(&self) -> Result<Vec<FfiDraft>, StillFfiError> {
         let list = self.inner.drafts().map_err(to_ffi_err)?;

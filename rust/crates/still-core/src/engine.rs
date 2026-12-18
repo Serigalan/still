@@ -1541,6 +1541,93 @@ impl StillEngine {
         Ok(())
     }
 
+    /// Sends copies of messages to other conversations, oldest first: their text, and each file
+    /// that is on this phone. Polls, view-once messages and timeline events are not copied.
+    /// Returns how many files were left out because they had not been downloaded.
+    pub fn forward(&self, message_ids: &[i64], thread_ids: &[i64]) -> Result<u32> {
+        struct Copy {
+            text: Option<String>,
+            files: Vec<AttachmentRow>,
+        }
+        let mut skipped = 0u32;
+        let mut copies = self.store.with_conn(|conn| {
+            let dao = ChatDao::new(conn);
+            let mut out = Vec::new();
+            for &id in message_ids {
+                let Some(row) = dao.message(id)? else {
+                    continue;
+                };
+                if row.kind != still_store::chats::MESSAGE_KIND_NORMAL
+                    || dao.poll(id)?.is_some()
+                    || dao.view_once(id)?.is_some()
+                {
+                    continue;
+                }
+                let mut files = Vec::new();
+                for file in dao.attachments_of(id)? {
+                    if file.local_path.is_some() {
+                        files.push(file);
+                    } else {
+                        skipped += 1;
+                    }
+                }
+                let text = row.body.filter(|b| !b.trim().is_empty());
+                out.push((row.sent_at, Copy { text, files }));
+            }
+            Ok(out)
+        })?;
+        copies.sort_by_key(|(sent_at, _)| *sent_at);
+
+        let manager = AttachmentManager::new(
+            self.store.clone(),
+            Arc::clone(&self.transport),
+            self.attachments_dir.clone(),
+        );
+        let processor = self.processor_or_adhoc()?;
+        for &thread_id in thread_ids {
+            for (_, copy) in &copies {
+                if copy.files.is_empty() {
+                    if let Some(text) = copy.text.as_deref() {
+                        processor.outgoing(thread_id, Some(text), None, None, None)?;
+                    }
+                    continue;
+                }
+                for (i, file) in copy.files.iter().enumerate() {
+                    let Some(local) = file.local_path.as_deref() else {
+                        continue;
+                    };
+                    // Each copy gets its own encrypted file, so that deleting one leaves the others.
+                    let bytes = manager.read_attachment_bytes(Path::new(local))?;
+                    let mut suffix = [0u8; 8];
+                    rand::RngCore::fill_bytes(&mut rand::rng(), &mut suffix);
+                    let stem = format!("fwd-{}-{}", now_millis(), hex::encode(suffix));
+                    let vault_path = manager.vault_outgoing_bytes(&stem, &bytes)?;
+                    let text = if i == 0 { copy.text.as_deref() } else { None };
+                    let row = AttachmentRow {
+                        id: 0,
+                        message_id: 0,
+                        pointer: None,
+                        content_type: file.content_type.clone(),
+                        file_name: file.file_name.clone(),
+                        size: bytes.len() as i64,
+                        voice_note: file.voice_note,
+                        local_path: Some(vault_path.to_string_lossy().into_owned()),
+                    };
+                    if let Err(err) = processor.outgoing(thread_id, text, None, Some(row), None) {
+                        let _ = std::fs::remove_file(&vault_path);
+                        return Err(err);
+                    }
+                }
+            }
+        }
+        if let Some(sess) = self.running_session() {
+            sess.expiry_notify.notify_one();
+            sess.send_notify.notify_one();
+        }
+        self.events.on_data_changed();
+        Ok(skipped)
+    }
+
     pub fn retry_message(&self, message_id: i64, thread_id: i64) -> Result<()> {
         if let Some(sess) = self.running_session() {
             log::info!("Retry requested for failed message");
@@ -3310,6 +3397,21 @@ mod tests {
         assert!(sent_file_path.ends_with(".stla"));
         assert_eq!(
             engine.read_attachment_bytes(sent_file_path).unwrap(),
+            b"SECRET_DOC"
+        );
+
+        // Forwarding copies the text and the file, each file into a vault file of its own.
+        let skipped = engine
+            .forward(&[msgs_after[2].id, msgs_after[1].id], &[tid])
+            .unwrap();
+        assert_eq!(skipped, 0);
+        let forwarded = engine.messages(tid, 60).unwrap();
+        assert_eq!(forwarded.len(), 5);
+        assert_eq!(forwarded[3].body, "Reply text");
+        let copy_path = forwarded[4].attachments[0].path.as_deref().unwrap();
+        assert_ne!(copy_path, sent_file_path);
+        assert_eq!(
+            engine.read_attachment_bytes(copy_path).unwrap(),
             b"SECRET_DOC"
         );
 

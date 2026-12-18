@@ -766,6 +766,11 @@ class SignalClient private constructor(private val context: Context) {
         scope.launch(Dispatchers.IO) { core().viewOnceOpened(messageId) }
     }
 
+    /** Sends copies of messages to conversations; returns how many files stayed behind, not downloaded. */
+    suspend fun forward(messageIds: List<Long>, threadIds: List<Long>): Int = withContext(Dispatchers.IO) {
+        core().forward(messageIds.toLongArray(), threadIds.toLongArray()).toInt()
+    }
+
     // --- Drafts ---
 
     /** What was typed but not sent, by conversation; read from the database by [load]. */

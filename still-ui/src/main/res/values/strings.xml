@@ -259,4 +259,25 @@
     <string name="location_denied">Still may not use your location.</string>
     <string name="location_not_found">No location found. Try again under the open sky.</string>
     <string name="show_on_map">Show on map</string>
+    <string name="not_selected">Not selected</string>
+    <string name="forward">Forward</string>
+    <string name="forward_next">Next</string>
+    <string name="forward_to">Forward to</string>
+    <string name="forwarded">Forwarded</string>
+    <plurals name="forward_picked">
+        <item quantity="one">%1$d message selected</item>
+        <item quantity="other">%1$d messages selected</item>
+    </plurals>
+    <plurals name="forward_count">
+        <item quantity="one">%1$d message</item>
+        <item quantity="other">%1$d messages</item>
+    </plurals>
+    <plurals name="forward_send_to">
+        <item quantity="one">Send to %1$d conversation</item>
+        <item quantity="other">Send to %1$d conversations</item>
+    </plurals>
+    <plurals name="forward_skipped">
+        <item quantity="one">Forwarded. %1$d file was not downloaded and stayed behind.</item>
+        <item quantity="other">Forwarded. %1$d files were not downloaded and stayed behind.</item>
+    </plurals>
 </resources>

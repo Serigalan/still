@@ -971,6 +971,8 @@ data class MessageActionsUi(
     val canOpenWith: Boolean = false,
     /** The reactions in short, such as "👍 2  ❤️ 1"; null when there are none. */
     val reactions: String? = null,
+    /** Text or a file that can be sent on to other conversations. */
+    val canForward: Boolean = false,
 )
 
 /** What can be done with one message. A full screen, not a pop-up: overlays ghost on this display. */
@@ -989,6 +991,7 @@ fun MessageScreen(
     onOpenWith: () -> Unit = {},
     onReactions: () -> Unit = {},
     onInfo: () -> Unit = {},
+    onForward: () -> Unit = {},
 ) {
     // Ending a poll asks once more in the same row, as deleting a conversation does.
     var ending by remember { mutableStateOf(false) }
@@ -1012,6 +1015,7 @@ fun MessageScreen(
         }
         if (state.canEdit) ListRow(stringResource(R.string.edit), onClick = onEdit)
         if (state.canEndPoll) ListRow(stringResource(if (ending) R.string.tap_again_to_end else R.string.end_poll), onClick = { if (ending) onEndPoll() else ending = true })
+        if (state.canForward) NavRow(stringResource(R.string.forward), onClick = onForward)
         if (state.canCopy) ListRow(stringResource(R.string.copy), onClick = onCopy)
         if (state.canSave) ListRow(stringResource(R.string.save_file), onClick = onSave)
         if (state.canOpenWith) ListRow(stringResource(R.string.open_with), onClick = onOpenWith)

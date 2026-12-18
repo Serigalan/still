@@ -259,4 +259,25 @@
     <string name="location_denied">Still darf deinen Standort nicht verwenden.</string>
     <string name="location_not_found">Kein Standort gefunden. Versuche es unter freiem Himmel noch einmal.</string>
     <string name="show_on_map">Auf Karte zeigen</string>
+    <string name="not_selected">Nicht ausgewählt</string>
+    <string name="forward">Weiterleiten</string>
+    <string name="forward_next">Weiter</string>
+    <string name="forward_to">Weiterleiten an</string>
+    <string name="forwarded">Weitergeleitet</string>
+    <plurals name="forward_picked">
+        <item quantity="one">%1$d Nachricht ausgewählt</item>
+        <item quantity="other">%1$d Nachrichten ausgewählt</item>
+    </plurals>
+    <plurals name="forward_count">
+        <item quantity="one">%1$d Nachricht</item>
+        <item quantity="other">%1$d Nachrichten</item>
+    </plurals>
+    <plurals name="forward_send_to">
+        <item quantity="one">An %1$d Chat senden</item>
+        <item quantity="other">An %1$d Chats senden</item>
+    </plurals>
+    <plurals name="forward_skipped">
+        <item quantity="one">Weitergeleitet. %1$d Datei war nicht geladen und blieb zurück.</item>
+        <item quantity="other">Weitergeleitet. %1$d Dateien waren nicht geladen und blieben zurück.</item>
+    </plurals>
 </resources>
