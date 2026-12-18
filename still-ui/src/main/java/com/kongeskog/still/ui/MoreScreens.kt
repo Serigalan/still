@@ -47,32 +47,51 @@ fun ContactsScreen(
     onNewGroup: (() -> Unit)? = null,
     /** Set where creating or joining Signal Call Links is offered. */
     onCallLinks: (() -> Unit)? = null,
-    /** Set where someone can be looked up on Signal by number or username; given what was typed. */
-    onFind: ((String) -> Unit)? = null,
+    /**
+     * Set where someone can be looked up on Signal by phone number or username, as in Signal's
+     * "Find by": given what was typed, or "" to type it on the next screen.
+     */
+    onFind: ((FindMode, String) -> Unit)? = null,
     onOpen: (Long) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    val shown = if (query.isBlank()) contacts else contacts.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    val typed = query.trim()
+    val digits = typed.filter(Char::isDigit).trimStart('0')
+    val shown = if (typed.isEmpty()) contacts else contacts.filter { c ->
+        c.name.contains(typed, ignoreCase = true) ||
+            (looksLikePhoneNumber(typed) && c.number?.filter(Char::isDigit)?.contains(digits) == true)
+    }
     Screen(title, onBack) {
         TextFieldMMD(
             value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-            placeholder = { TextMMD(stringResource(R.string.search), style = MaterialTheme.typography.bodyLarge) },
+            placeholder = {
+                // One line, so that the field does not grow.
+                TextMMD(
+                    stringResource(if (onFind != null) R.string.search_name_or_number else R.string.search),
+                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            },
         )
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
         LazyColumn(Modifier.fillMaxSize(), state = pageList) {
             if (onNewGroup != null && query.isBlank()) item(key = "group") { NavRow(stringResource(R.string.new_group), onClick = onNewGroup) }
             if (onCallLinks != null && query.isBlank()) item(key = "call_links") { NavRow(stringResource(R.string.call_links), onClick = onCallLinks) }
-            if (onFind != null) {
-                item(key = "find") {
-                    if (query.isBlank()) NavRow(stringResource(R.string.find_row), onClick = { onFind("") })
-                    else NavRow(stringResource(R.string.find_query, query.trim()), onClick = { onFind(query.trim()) })
-                }
+            if (onFind != null && typed.isEmpty()) {
+                item(key = "find_username") { NavRow(stringResource(R.string.find_by_username), onClick = { onFind(FindMode.Username, "") }) }
+                item(key = "find_number") { NavRow(stringResource(R.string.find_by_phone_number), onClick = { onFind(FindMode.PhoneNumber, "") }) }
             }
             items(shown.size, key = { shown[it].id }) { i ->
                 val contact = shown[i]
                 ListRow(contact.name, contact.number, onClick = { onOpen(contact.id) })
+            }
+            // What was typed, if it can be a number or a username, after the contacts it matches.
+            if (onFind != null && looksLikePhoneNumber(typed)) {
+                item(key = "find_typed_number") { NavRow(stringResource(R.string.find_by_phone_number), typed) { onFind(FindMode.PhoneNumber, typed) } }
+            }
+            if (onFind != null && looksLikeUsername(typed)) {
+                item(key = "find_typed_username") { NavRow(stringResource(R.string.find_by_username), typed) { onFind(FindMode.Username, typed) } }
             }
         }
     }

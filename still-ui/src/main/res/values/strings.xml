@@ -280,18 +280,6 @@
         <item quantity="one">Forwarded. %1$d file was not downloaded and stayed behind.</item>
         <item quantity="other">Forwarded. %1$d files were not downloaded and stayed behind.</item>
     </plurals>
-    <string name="find_title">Find someone</string>
-    <string name="find_placeholder">Phone number or username</string>
-    <string name="find_hint">A phone number such as 0151 2345678, or a username such as ada.42. Signal is asked whether it knows them; your contacts are not sent.</string>
-    <string name="find_button">Find on Signal</string>
-    <string name="find_busy">Asking Signal…</string>
-    <string name="find_number_not_found">Nobody can be found on Signal by this number.</string>
-    <string name="find_username_not_found">Signal has no one with this username.</string>
-    <string name="find_invalid">This is not a phone number or a username. Usernames end in a dot and a number, such as ada.42.</string>
-    <string name="find_offline">Not connected to Signal.</string>
-    <string name="find_failed">Signal did not answer. Try again later.</string>
-    <string name="find_row">Number or username</string>
-    <string name="find_query">Find “%1$s” on Signal</string>
     <string name="request_label">Request</string>
     <string name="request_title">%1$s wants to write to you</string>
     <string name="request_hint">Until you accept, they do not see your profile or that you have read their messages.</string>
@@ -303,4 +291,17 @@
     <string name="request_blocked">Blocked</string>
     <string name="request_deleted">Conversation deleted</string>
     <string name="block_unknown">Block unknown people</string>
+    <string name="search_name_or_number">Name or number</string>
+    <string name="find_by_username">Find by username</string>
+    <string name="find_by_phone_number">Find by phone number</string>
+    <string name="find_username">Username</string>
+    <string name="find_phone_number">Phone number</string>
+    <string name="find_username_hint">Enter a username followed by a dot and its set of numbers.</string>
+    <string name="find_next">Next</string>
+    <string name="find_busy">Searching…</string>
+    <string name="find_invalid_username">Invalid username</string>
+    <string name="find_invalid_phone_number">Invalid phone number</string>
+    <string name="find_username_not_found">Username not found</string>
+    <string name="find_not_signal_user">%1$s is not a Signal user</string>
+    <string name="find_network_error">Encountered a network error. Try again later.</string>
 </resources>

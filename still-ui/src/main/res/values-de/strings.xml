@@ -280,18 +280,6 @@
         <item quantity="one">Weitergeleitet. %1$d Datei war nicht geladen und blieb zurück.</item>
         <item quantity="other">Weitergeleitet. %1$d Dateien waren nicht geladen und blieben zurück.</item>
     </plurals>
-    <string name="find_title">Person suchen</string>
-    <string name="find_placeholder">Telefonnummer oder Benutzername</string>
-    <string name="find_hint">Eine Telefonnummer wie 0151 2345678 oder ein Benutzername wie ada.42. Signal wird gefragt, ob es sie kennt; deine Kontakte werden nicht gesendet.</string>
-    <string name="find_button">Bei Signal suchen</string>
-    <string name="find_busy">Frage Signal…</string>
-    <string name="find_number_not_found">Unter dieser Nummer ist bei Signal niemand zu finden.</string>
-    <string name="find_username_not_found">Diesen Benutzernamen gibt es bei Signal nicht.</string>
-    <string name="find_invalid">Das ist weder eine Telefonnummer noch ein Benutzername. Benutzernamen enden mit Punkt und Zahl, wie ada.42.</string>
-    <string name="find_offline">Keine Verbindung zu Signal.</string>
-    <string name="find_failed">Signal hat nicht geantwortet. Versuche es später noch einmal.</string>
-    <string name="find_row">Nummer oder Benutzername</string>
-    <string name="find_query">„%1$s“ bei Signal suchen</string>
     <string name="request_label">Anfrage</string>
     <string name="request_title">%1$s möchte dir schreiben</string>
     <string name="request_hint">Bis du annimmst, sieht die Person weder dein Profil noch, dass du ihre Nachrichten gelesen hast.</string>
@@ -303,4 +291,17 @@
     <string name="request_blocked">Blockiert</string>
     <string name="request_deleted">Unterhaltung gelöscht</string>
     <string name="block_unknown">Unbekannte blockieren</string>
+    <string name="search_name_or_number">Name oder Nummer</string>
+    <string name="find_by_username">Nach Nutzernamen suchen</string>
+    <string name="find_by_phone_number">Nach Telefonnummer suchen</string>
+    <string name="find_username">Nutzername</string>
+    <string name="find_phone_number">Telefonnummer</string>
+    <string name="find_username_hint">Gib einen Nutzernamen gefolgt von einem Punkt und den dazugehörigen Ziffern ein.</string>
+    <string name="find_next">Weiter</string>
+    <string name="find_busy">Suche…</string>
+    <string name="find_invalid_username">Ungültiger Nutzername</string>
+    <string name="find_invalid_phone_number">Ungültige Telefonnummer</string>
+    <string name="find_username_not_found">Nutzername nicht gefunden</string>
+    <string name="find_not_signal_user">%1$s nutzt Signal nicht</string>
+    <string name="find_network_error">Ein Netzwerkfehler ist aufgetreten. Bitte versuche es später erneut.</string>
 </resources>
