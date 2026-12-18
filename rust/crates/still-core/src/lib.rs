@@ -7,6 +7,7 @@ pub mod attachments;
 pub mod calls;
 pub mod directory;
 pub mod engine;
+pub mod formatting;
 pub mod history;
 pub mod history_export;
 pub mod labels;

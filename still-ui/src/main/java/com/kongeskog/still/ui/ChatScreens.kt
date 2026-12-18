@@ -15,6 +15,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -49,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +100,7 @@ import com.mudita.mmd.components.text.TextMMD
 import com.mudita.mmd.components.text_field.TextFieldDefaultsMMD
 import com.mudita.mmd.components.text_field.TextFieldMMD
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 data class ThreadItem(val id: Long, val title: String, val snippet: String, val time: String, val unread: Int, val pinned: Boolean = false)
 
@@ -208,6 +212,16 @@ data class BubbleItem(
     val callLinkUrl: String? = null,
     /** True when the user is currently in the call for [callLinkUrl]; labels the button "Return to call". */
     val callLinkActive: Boolean = false,
+    /** Styled parts of [body]: bold, italic, strikethrough, monospace and spoilers. */
+    val marks: List<MarkUi> = emptyList(),
+    val preview: PreviewUi? = null,
+    val contacts: List<ContactCardUi> = emptyList(),
+    /** Set on a photo or video that can be viewed once. */
+    val viewOnce: ViewOnceUi? = null,
+    /** The message replied to, when it is in this conversation: a tap on the quote goes there. */
+    val quoteId: Long? = null,
+    /** The first message not yet read when the conversation was opened: a line goes above it. */
+    val firstUnread: Boolean = false,
 )
 
 data class PollOptionUi(val text: String, val votes: Int, val chosen: Boolean)
@@ -274,6 +288,12 @@ fun ConversationScreen(
     onDraft: (String) -> Unit = {},
     /** Who an "@" can mention: the other members of a group, by name. */
     mentionable: List<String> = emptyList(),
+    /** "Message" on a contact card: the message and which of its cards. */
+    onContactMessage: (Long, Int) -> Unit = { _, _ -> },
+    /** "Add to contacts" on a contact card: the message and which of its cards. */
+    onContactSave: (Long, Int) -> Unit = { _, _ -> },
+    /** "View photo" on a message that can be viewed once. */
+    onViewOnce: (Long) -> Unit = {},
     onSend: ((String) -> Unit)?,
 ) {
     val list = rememberLazyListState()
@@ -289,8 +309,38 @@ fun ConversationScreen(
     val tapToDismiss = Modifier.pointerInput(Unit) {
         detectTapGestures { dismissKeyboard() }
     }
-    LaunchedEffect(messages.lastOrNull()?.id) {
-        if (messages.isNotEmpty()) list.scrollToItem(0)
+    val scope = rememberCoroutineScope()
+    // Opened with unread messages, the first of them is shown at the top, once it is known; after
+    // that, and whenever a message arrives, the newest is in view.
+    val unreadAt = messages.indexOfFirst { it.firstUnread }
+    val unreadId = messages.getOrNull(unreadAt)?.id
+    var shownUnread by remember(conversationKey) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(messages.lastOrNull()?.id, unreadId) {
+        if (messages.isEmpty()) return@LaunchedEffect
+        if (unreadId != null && unreadId != shownUnread) {
+            shownUnread = unreadId
+            showAtTop(list, messages.lastIndex - unreadAt)
+        } else {
+            list.scrollToItem(0)
+        }
+    }
+    // A tap on a quote goes to the message it quotes, loading earlier messages until it is there.
+    var seeking by remember(conversationKey) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(messages.size, seeking) {
+        val target = seeking ?: return@LaunchedEffect
+        val at = messages.indexOfFirst { it.id == target }
+        when {
+            at >= 0 -> {
+                seeking = null
+                showAtTop(list, messages.lastIndex - at)
+            }
+            onLoadEarlier != null -> onLoadEarlier()
+            else -> seeking = null
+        }
+    }
+    val onQuote: (Long) -> Unit = { target ->
+        val at = messages.indexOfFirst { it.id == target }
+        if (at >= 0) scope.launch { showAtTop(list, messages.lastIndex - at) } else seeking = target
     }
 
     // The composer's text and cursor live here, so that the members an "@" can mention are
@@ -358,7 +408,16 @@ fun ConversationScreen(
                         }
                         // Only the bubble that plays is handed the position, so the others stay as they are each second.
                         val played = if (playing != null && item.attachments.any { it.id == playing }) playedSeconds else 0
-                        Bubble(item, showSenders, largeText, playing, played, topGap, onMessage, onRetry, onAttachment, onVote, onPollVotes, onLink, onOpenCallLink, dismissKeyboard)
+                        Column {
+                            if (item.firstUnread) UnreadDivider()
+                            Bubble(
+                                item, showSenders, largeText, playing, played, topGap, onMessage, onRetry, onAttachment, onVote, onPollVotes, onLink, onOpenCallLink, dismissKeyboard,
+                                onQuote = onQuote,
+                                onContactMessage = { onContactMessage(item.id, it) },
+                                onContactSave = { onContactSave(item.id, it) },
+                                onViewOnce = { onViewOnce(item.id) },
+                            )
+                        }
                     }
                     if (onLoadEarlier != null) {
                         item(key = "earlier") {
@@ -414,6 +473,10 @@ private fun Bubble(
     topGap: androidx.compose.ui.unit.Dp,
     onMessage: (Long) -> Unit, onRetry: (Long) -> Unit, onAttachment: (Long) -> Unit, onVote: (Long, Int) -> Unit, onPollVotes: (Long) -> Unit,
     onLink: (String) -> Unit, onOpenCallLink: ((String) -> Unit)?, onDismissKeyboard: () -> Unit,
+    onQuote: (Long) -> Unit = {},
+    onContactMessage: (Int) -> Unit = {},
+    onContactSave: (Int) -> Unit = {},
+    onViewOnce: () -> Unit = {},
 ) {
     val style = if (largeText) MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp, fontWeight = FontWeight.Normal)
     else MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp, letterSpacing = 0.2.sp)
@@ -467,12 +530,30 @@ private fun Bubble(
                 .padding(10.dp, 8.dp),
         ) {
             if (item.quote != null) {
-                Row(Modifier.padding(bottom = 6.dp).height(IntrinsicSize.Min)) {
+                val quoteId = item.quoteId
+                val goTo = stringResource(R.string.go_to_quoted)
+                Row(
+                    Modifier
+                        .padding(bottom = 6.dp)
+                        .height(IntrinsicSize.Min)
+                        .then(
+                            if (quoteId != null) {
+                                Modifier
+                                    .combinedClickable(onClick = { onQuote(quoteId) }, onLongClick = openMessage)
+                                    .semantics { contentDescription = goTo }
+                            } else Modifier,
+                        ),
+                ) {
                     Box(Modifier.width(2.dp).fillMaxHeight().background(Color.Black))
                     TextMMD(item.quote, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            item.attachments.forEach { file ->
+            if (item.viewOnce != null) ViewOnceItem(item.viewOnce, onViewOnce)
+            item.contacts.forEachIndexed { i, card ->
+                if (i > 0) Spacer(Modifier.height(10.dp))
+                ContactCard(card, onMessage = { onContactMessage(i) }, onSave = { onContactSave(i) })
+            }
+            if (item.viewOnce == null) item.attachments.forEach { file ->
                 if (file.type == AttachmentType.Photo && file.path != null) {
                     BubbleImage(file.path, onClick = { onAttachment(file.id) }, onLongClick = openMessage)
                 } else if (file.type == AttachmentType.Voice && file.seconds != null) {
@@ -495,26 +576,9 @@ private fun Bubble(
                 }
             }
             if (item.body.isNotEmpty()) {
-                val links = remember(item.body) { findLinks(item.body) }
-                val weight = if (item.poll != null) FontWeight.Bold else null
-                if (links.isEmpty()) {
-                    TextMMD(item.body, style = style, fontWeight = weight)
-                } else {
-                    // Underlined, as links are on paper; a tap opens the page inside Still.
-                    val text = remember(item.body, links) {
-                        buildAnnotatedString {
-                            append(item.body)
-                            links.forEach { (range, url) ->
-                                addLink(
-                                    LinkAnnotation.Clickable(url, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))) { onLink(url) },
-                                    range.first, range.last + 1,
-                                )
-                            }
-                        }
-                    }
-                    TextMMD(text, style = style, fontWeight = weight)
-                }
+                MessageText(item.body, item.marks, style, if (item.poll != null) FontWeight.Bold else null, onLink, key = item.id)
             }
+            item.preview?.let { preview -> LinkPreviewBox(preview) { onLink(preview.url) } }
             if (item.callLinkUrl != null && onOpenCallLink != null) {
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -605,6 +669,19 @@ private val VOICE_BAR_WIDTH = 190.dp
 
 /** Minutes and seconds, such as "1:05". */
 private fun clock(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
+
+/**
+ * Scrolls a conversation, laid out from the bottom, so that the item [fromNewest] starts at the
+ * top of the screen, or as near as the newest message allows.
+ */
+private suspend fun showAtTop(list: LazyListState, fromNewest: Int) {
+    list.scrollToItem(fromNewest)
+    val info = list.layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == fromNewest } ?: return
+    // Offsets run up from the bottom here: the room between the item's upper edge and the top.
+    val room = info.viewportEndOffset - info.afterContentPadding - (item.offset + item.size)
+    if (room != 0) list.scrollBy(-room.toFloat())
+}
 
 /** The options of a poll with their votes; a tap votes, another takes it back. Below them, who voted. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -853,6 +930,8 @@ data class MessageActionsUi(
     val canSave: Boolean = false,
     /** A downloaded file that another app may be able to show. */
     val canOpenWith: Boolean = false,
+    /** The reactions in short, such as "👍 2  ❤️ 1"; null when there are none. */
+    val reactions: String? = null,
 )
 
 /** What can be done with one message. A full screen, not a pop-up: overlays ghost on this display. */
@@ -869,10 +948,16 @@ fun MessageScreen(
     onEndPoll: () -> Unit = {},
     onSave: () -> Unit = {},
     onOpenWith: () -> Unit = {},
+    onReactions: () -> Unit = {},
+    onInfo: () -> Unit = {},
 ) {
     // Ending a poll asks once more in the same row, as deleting a conversation does.
     var ending by remember { mutableStateOf(false) }
+    // A long list of actions pages with the volume keys like any other.
+    val scroll = rememberScrollState()
+    PagedByKeys(scroll)
     Screen(stringResource(R.string.message), onBack, label = listOfNotNull(state.sent, state.status).joinToString(" · ")) {
+      Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
         TextMMD(state.body, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         HorizontalDividerMMD(thickness = 1.dp)
         if (state.canWrite) {
@@ -891,8 +976,11 @@ fun MessageScreen(
         if (state.canCopy) ListRow(stringResource(R.string.copy), onClick = onCopy)
         if (state.canSave) ListRow(stringResource(R.string.save_file), onClick = onSave)
         if (state.canOpenWith) ListRow(stringResource(R.string.open_with), onClick = onOpenWith)
+        if (state.reactions != null) NavRow(stringResource(R.string.reactions), state.reactions, onReactions)
+        NavRow(stringResource(R.string.message_info), onClick = onInfo)
         ListRow(stringResource(R.string.delete_for_me), onClick = onDeleteForMe)
         if (state.own && state.canWrite) ListRow(stringResource(R.string.delete_for_everyone), onClick = onDeleteForEveryone)
+      }
     }
 }
 

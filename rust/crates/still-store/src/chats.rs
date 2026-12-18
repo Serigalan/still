@@ -113,6 +113,9 @@ pub struct MessageListRow {
     pub quote_author_aci: Option<String>,
     pub quote_author_name: Option<String>,
     pub reactions: Option<String>,
+    pub unread: bool,
+    /// The quoted message, if it is in the same thread.
+    pub quote_target_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +135,43 @@ pub struct AttachmentRow {
 pub enum Flag {
     Archived = 0,
     MarkedUnread = 1,
+}
+
+/// A link preview sent with a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPreviewRow {
+    pub message_id: i64,
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+}
+
+/// A contact card sent in a message: a name and its phone numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedContactRow {
+    pub message_id: i64,
+    pub name: String,
+    pub numbers: Vec<String>,
+}
+
+/// Who an outgoing message reached, and when it was delivered to and read by them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptRow {
+    pub recipient_id: i64,
+    pub aci: Option<String>,
+    pub name: Option<String>,
+    pub delivered_at: Option<i64>,
+    pub read_at: Option<i64>,
+}
+
+/// A reaction and who gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactionRow {
+    /// 0 for the user's own reaction.
+    pub reactor_id: i64,
+    pub reactor_aci: Option<String>,
+    pub reactor_name: Option<String>,
+    pub emoji: String,
 }
 
 /// A poll, stored next to the message that carries it (whose body is the question).
@@ -623,7 +663,10 @@ impl<'a> ChatDao<'a> {
                         COALESCE(r.name, r.profileName) AS senderName, r.e164 AS senderE164,
                         m.kind, m.edited, m.quoteText, q.aci AS quoteAuthorAci,
                         COALESCE(q.name, q.profileName, q.e164) AS quoteAuthorName,
-                        (SELECT GROUP_CONCAT(emoji, ' ') FROM reaction WHERE messageId = m.id) AS reactions
+                        (SELECT GROUP_CONCAT(emoji, ' ') FROM reaction WHERE messageId = m.id) AS reactions,
+                        m.unread,
+                        (SELECT t.id FROM message t WHERE t.threadId = m.threadId
+                            AND t.sentAt = m.quoteSentAt AND t.id != m.id LIMIT 1) AS quoteTargetId
                  FROM message m
                  LEFT JOIN recipient r ON r.id = m.senderId
                  LEFT JOIN recipient q ON q.id = m.quoteAuthorId
@@ -650,6 +693,8 @@ impl<'a> ChatDao<'a> {
                     quote_author_aci: r.get(12)?,
                     quote_author_name: r.get(13)?,
                     reactions: r.get(14)?,
+                    unread: r.get::<_, i32>(15)? != 0,
+                    quote_target_id: r.get(16)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -792,6 +837,258 @@ impl<'a> ChatDao<'a> {
 
     pub fn delete_orphan_polls(&self) -> Result<()> {
         for table in ["poll", "poll_option", "poll_vote"] {
+            self.conn.execute(
+                &format!("DELETE FROM {table} WHERE messageId NOT IN (SELECT id FROM message)"),
+                [],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Replaces the styles of a message's text; see `still_core::formatting`.
+    pub fn set_body_styles(&self, message_id: i64, spans: &[(u32, u32, i32)]) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM body_style WHERE messageId = ?1", [message_id])?;
+        let mut stmt = self.conn.prepare(
+            "INSERT INTO body_style (messageId, start, length, style) VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        for &(start, length, style) in spans {
+            stmt.execute(params![message_id, start, length, style])?;
+        }
+        Ok(())
+    }
+
+    /// The styles of every message in a thread: message id, start, length, style.
+    pub fn body_styles_for_thread(&self, thread_id: i64) -> Result<Vec<(i64, u32, u32, i32)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT messageId, start, length, style FROM body_style
+             WHERE messageId IN (SELECT id FROM message WHERE threadId = ?1)
+             ORDER BY messageId, start",
+        )?;
+        let rows = stmt
+            .query_map([thread_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Stores the preview of a message's link, or forgets it with `None`.
+    pub fn set_link_preview(
+        &self,
+        message_id: i64,
+        preview: Option<&LinkPreviewRow>,
+    ) -> Result<()> {
+        match preview {
+            Some(p) => {
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO link_preview (messageId, url, title, description)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![message_id, p.url, p.title, p.description],
+                )?;
+            }
+            None => {
+                self.conn.execute(
+                    "DELETE FROM link_preview WHERE messageId = ?1",
+                    [message_id],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn link_previews_for_thread(&self, thread_id: i64) -> Result<Vec<LinkPreviewRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT messageId, url, title, description FROM link_preview
+             WHERE messageId IN (SELECT id FROM message WHERE threadId = ?1)",
+        )?;
+        let rows = stmt
+            .query_map([thread_id], |r| {
+                Ok(LinkPreviewRow {
+                    message_id: r.get(0)?,
+                    url: r.get(1)?,
+                    title: r.get(2)?,
+                    description: r.get(3)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn insert_shared_contacts(
+        &self,
+        message_id: i64,
+        contacts: &[SharedContactRow],
+    ) -> Result<()> {
+        let mut stmt = self.conn.prepare(
+            "INSERT OR REPLACE INTO shared_contact (messageId, position, name, numbers)
+             VALUES (?1, ?2, ?3, ?4)",
+        )?;
+        for (position, c) in contacts.iter().enumerate() {
+            stmt.execute(params![
+                message_id,
+                position as i64,
+                c.name,
+                c.numbers.join("\n")
+            ])?;
+        }
+        Ok(())
+    }
+
+    pub fn shared_contacts_for_thread(&self, thread_id: i64) -> Result<Vec<SharedContactRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT messageId, name, numbers FROM shared_contact
+             WHERE messageId IN (SELECT id FROM message WHERE threadId = ?1)
+             ORDER BY messageId, position",
+        )?;
+        let rows = stmt
+            .query_map([thread_id], |r| {
+                let numbers: String = r.get(2)?;
+                Ok(SharedContactRow {
+                    message_id: r.get(0)?,
+                    name: r.get(1)?,
+                    numbers: numbers
+                        .split('\n')
+                        .filter(|n| !n.trim().is_empty())
+                        .map(ToOwned::to_owned)
+                        .collect(),
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// The recipient whose number is `e164`, if Still knows them.
+    pub fn recipient_id_by_e164(&self, e164: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM recipient WHERE e164 = ?1 AND aci IS NOT NULL LIMIT 1",
+                [e164],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Marks a message as one to be viewed once; `opened` once it has been.
+    pub fn set_view_once(&self, message_id: i64, opened: bool) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO view_once (messageId, opened) VALUES (?1, ?2)",
+            params![message_id, opened as i32],
+        )?;
+        Ok(())
+    }
+
+    /// `Some(opened)` for a message to be viewed once, `None` for any other.
+    pub fn view_once(&self, message_id: i64) -> Result<Option<bool>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT opened FROM view_once WHERE messageId = ?1",
+                [message_id],
+                |r| r.get::<_, i32>(0),
+            )
+            .optional()?
+            .map(|o| o != 0))
+    }
+
+    pub fn view_once_for_thread(&self, thread_id: i64) -> Result<Vec<(i64, bool)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT messageId, opened FROM view_once
+             WHERE messageId IN (SELECT id FROM message WHERE threadId = ?1)",
+        )?;
+        let rows = stmt
+            .query_map([thread_id], |r| Ok((r.get(0)?, r.get::<_, i32>(1)? != 0)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Notes that an outgoing message was sent to a recipient, if not noted already.
+    pub fn note_sent_to(&self, message_id: i64, recipient_id: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO receipt (messageId, recipientId) VALUES (?1, ?2)",
+            params![message_id, recipient_id],
+        )?;
+        Ok(())
+    }
+
+    /// Notes a delivery or read receipt from `recipient_id` for our messages sent at `sent_ats`.
+    /// The first time of each kind is kept; a read receipt also counts as delivered.
+    pub fn note_receipt(
+        &self,
+        sent_ats: &[i64],
+        recipient_id: i64,
+        read: bool,
+        at: i64,
+    ) -> Result<()> {
+        let mut find = self
+            .conn
+            .prepare("SELECT id FROM message WHERE senderId IS NULL AND sentAt = ?1")?;
+        for &ts in sent_ats {
+            let ids = find
+                .query_map([ts], |r| r.get::<_, i64>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            for id in ids {
+                self.note_sent_to(id, recipient_id)?;
+                self.conn.execute(
+                    "UPDATE receipt SET deliveredAt = COALESCE(deliveredAt, ?3),
+                         readAt = CASE WHEN ?4 THEN COALESCE(readAt, ?3) ELSE readAt END
+                     WHERE messageId = ?1 AND recipientId = ?2",
+                    params![id, recipient_id, at, read],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn receipts(&self, message_id: i64) -> Result<Vec<ReceiptRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.recipientId, r.aci, COALESCE(r.name, r.profileName, r.e164), c.deliveredAt, c.readAt
+             FROM receipt c LEFT JOIN recipient r ON r.id = c.recipientId
+             WHERE c.messageId = ?1",
+        )?;
+        let rows = stmt
+            .query_map([message_id], |r| {
+                Ok(ReceiptRow {
+                    recipient_id: r.get(0)?,
+                    aci: r.get(1)?,
+                    name: r.get(2)?,
+                    delivered_at: r.get(3)?,
+                    read_at: r.get(4)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn reactions_with_names(&self, message_id: i64) -> Result<Vec<ReactionRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT x.reactorId, r.aci, COALESCE(r.name, r.profileName, r.e164), x.emoji
+             FROM reaction x LEFT JOIN recipient r ON r.id = x.reactorId
+             WHERE x.messageId = ?1 ORDER BY x.rowid",
+        )?;
+        let rows = stmt
+            .query_map([message_id], |r| {
+                Ok(ReactionRow {
+                    reactor_id: r.get(0)?,
+                    reactor_aci: r.get(1)?,
+                    reactor_name: r.get(2)?,
+                    emoji: r.get(3)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Forgets styles, previews, contacts, view-once marks and receipts of deleted messages.
+    pub fn delete_orphan_extras(&self) -> Result<()> {
+        for table in [
+            "body_style",
+            "link_preview",
+            "shared_contact",
+            "view_once",
+            "receipt",
+        ] {
             self.conn.execute(
                 &format!("DELETE FROM {table} WHERE messageId NOT IN (SELECT id FROM message)"),
                 [],

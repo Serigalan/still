@@ -116,6 +116,40 @@ data class ChatMessage(
     val poll: ChatPoll? = null,
     /** A line of news in the timeline (a missed call, a group change), not something anyone wrote. */
     val isEvent: Boolean = false,
+    /** Bold, italic, strikethrough, monospace and spoiler parts of [body]. */
+    val styles: List<TextStyleSpan> = emptyList(),
+    val preview: LinkPreview? = null,
+    val contacts: List<SharedContact> = emptyList(),
+    /** Null for an ordinary message; for one that can be viewed once, whether it has been. */
+    val viewOnce: Boolean? = null,
+    /** Not yet read when the conversation was listed. */
+    val unread: Boolean = false,
+    /** The message this one replies to, when it is in the same conversation. */
+    val quoteId: Long? = null,
+)
+
+/** How a part of a message's text looks. */
+enum class TextStyle { Bold, Italic, Spoiler, Strikethrough, Monospace }
+
+/** A styled part of a message's text, counted in UTF-16 code units as Kotlin strings are. */
+data class TextStyleSpan(val start: Int, val length: Int, val style: TextStyle)
+
+/** The preview of a link a message carries. */
+data class LinkPreview(val url: String, val title: String?, val description: String?)
+
+/** A contact card in a message; [contactId] is someone Still knows on Signal with one of its numbers. */
+data class SharedContact(val name: String, val numbers: List<String>, val contactId: Long?)
+
+/** Who reacted to a message, and with what. */
+data class Reaction(val name: String, val emoji: String)
+
+/** When one recipient got an outgoing message and when they read it. */
+data class Receipt(val name: String, val deliveredAt: Long?, val readAt: Long?)
+
+/** When a message was sent, received and edited, and who got and read an outgoing one. */
+data class MessageInfo(
+    val outgoing: Boolean, val sentAt: Long, val receivedAt: Long, val editedAt: Long?,
+    val status: MessageStatus, val isGroup: Boolean, val recipients: List<Receipt>,
 )
 
 /** One option of a poll; [chosen] is whether this account voted for it. */
@@ -702,6 +736,34 @@ class SignalClient private constructor(private val context: Context) {
             .catch { Log.w("StillClient", "Poll voters query failed: ${it.javaClass.simpleName}") }
             .flowOn(Dispatchers.IO)
 
+    /** Who reacted to a message, and with what; follows new reactions. */
+    fun reactions(messageId: Long): Flow<List<Reaction>> =
+        dbVersion.map { core().reactions(messageId).map { Reaction(it.name, it.emoji) } }
+            .distinctUntilChanged()
+            .catch { Log.w("StillClient", "Reactions query failed: ${it.javaClass.simpleName}") }
+            .flowOn(Dispatchers.IO)
+
+    /** When a message was sent, received and edited, and who got and read it; follows receipts. */
+    fun messageInfo(messageId: Long): Flow<MessageInfo?> =
+        dbVersion.map {
+            core().messageInfo(messageId)?.let { i ->
+                MessageInfo(
+                    outgoing = i.outgoing, sentAt = i.sentAt, receivedAt = i.receivedAt, editedAt = i.editedAt,
+                    status = MessageStatus.entries[i.status.coerceIn(0, MessageStatus.entries.lastIndex)],
+                    isGroup = i.isGroup,
+                    recipients = i.recipients.map { Receipt(it.name, it.deliveredAt, it.readAt) },
+                )
+            }
+        }
+            .distinctUntilChanged()
+            .catch { Log.w("StillClient", "Message info query failed: ${it.javaClass.simpleName}") }
+            .flowOn(Dispatchers.IO)
+
+    /** A view-once photo was shown and closed: it is deleted, here and on the other devices. */
+    fun viewOnceOpened(messageId: Long) {
+        scope.launch(Dispatchers.IO) { core().viewOnceOpened(messageId) }
+    }
+
     // --- Attachments ---
 
     /** Decrypts an encrypted `.stla` attachment directly into RAM (or reads legacy plaintext). */
@@ -926,6 +988,22 @@ class SignalClient private constructor(private val context: Context) {
             ChatPoll(p.options.map { PollOption(it.text, it.votes, it.chosen) }, p.allowMultiple, p.ended)
         },
         isEvent = isEvent,
+        styles = styles.mapNotNull { st ->
+            val style = when (st.style) {
+                1 -> TextStyle.Bold
+                2 -> TextStyle.Italic
+                3 -> TextStyle.Spoiler
+                4 -> TextStyle.Strikethrough
+                5 -> TextStyle.Monospace
+                else -> null
+            }
+            style?.let { TextStyleSpan(st.start, st.length, it) }
+        },
+        preview = preview?.let { LinkPreview(it.url, it.title, it.description) },
+        contacts = contacts.map { SharedContact(it.name, it.numbers, it.contactId) },
+        viewOnce = viewOnce,
+        unread = unread,
+        quoteId = quoteId,
     )
 
     private fun FfiCallLinkRow.toKotlin(): CallLinkSummary? {

@@ -2,6 +2,20 @@ package com.kongeskog.still
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.ContactsContract
+import kotlinx.coroutines.flow.first
+import com.kongeskog.still.ui.R as UiR
+import com.kongeskog.still.bridge.TextStyle
+import com.kongeskog.still.ui.ContactCardUi
+import com.kongeskog.still.ui.MarkUi
+import com.kongeskog.still.ui.MessageInfoScreen
+import com.kongeskog.still.ui.MessageInfoUi
+import com.kongeskog.still.ui.PreviewUi
+import com.kongeskog.still.ui.ReactionUi
+import com.kongeskog.still.ui.ReactionsScreen
+import com.kongeskog.still.ui.TextMark
+import com.kongeskog.still.ui.ViewOnceNote
+import com.kongeskog.still.ui.ViewOnceUi
 import android.os.Build
 import android.app.KeyguardManager
 import android.os.Bundle
@@ -147,6 +161,9 @@ private const val PAGE_KEYS_MODE = "mode"
 
 /** Messages loaded per step of "Load earlier". */
 private const val PAGE = 60
+
+/** How far back a conversation reaches on opening to show the first unread message. */
+private const val MAX_UNREAD_PAGE = 1000
 private sealed interface Nav {
     data object Threads : Nav
     data class Chat(val thread: Long) : Nav
@@ -165,6 +182,10 @@ private sealed interface Nav {
     data object Archived : Nav
     data object NewGroup : Nav
     data class Photo(val path: String) : Nav
+    /** A photo that can be viewed once; it is deleted when this screen closes. */
+    data class ViewOnce(val path: String, val message: Long) : Nav
+    data class Reactions(val message: Long) : Nav
+    data class MessageInfo(val message: Long) : Nav
     /** A web page opened from a link in a message. */
     data class Web(val url: String) : Nav
     /** A sent HTML file, shown as a page. */
@@ -717,6 +738,13 @@ class MainActivity : ComponentActivity() {
                 onAttach = { push(Nav.Attach(top.thread)) },
                 onPollVotes = { push(Nav.PollVotes(top.thread, it)) },
                 onOpenCallLink = ::openCallLink,
+                onViewOnce = { path, message -> push(Nav.ViewOnce(path, message)) },
+                onChatWith = { contact ->
+                    scope.launch {
+                        val chat = runCatching { client.threadWith(contact) }.getOrNull() ?: return@launch
+                        push(Nav.Chat(chat))
+                    }
+                },
             )
             is Nav.PollVotes -> PollVotesPage(client, top.message, onBack = pop)
             is Nav.ChatActions -> {
@@ -750,6 +778,19 @@ class MainActivity : ComponentActivity() {
                 pop() // to the conversation
             }
             is Nav.Photo -> PhotoScreen(top.path, onBack = pop)
+            is Nav.ViewOnce -> {
+                // However the screen closes, the photo has been seen: delete it, here and on the other devices.
+                DisposableEffect(top.message) { onDispose { client.viewOnceOpened(top.message) } }
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) { PhotoScreen(top.path, onBack = pop) }
+                    ViewOnceNote()
+                }
+            }
+            is Nav.Reactions -> {
+                val reactions by remember(top.message) { client.reactions(top.message) }.collectAsState(emptyList())
+                ReactionsScreen(reactions.map { ReactionUi(it.name, it.emoji) }, onBack = pop)
+            }
+            is Nav.MessageInfo -> MessageInfoPage(client, top.message, onBack = pop)
             is Nav.Web -> WebScreen(WebContent.Page(top.url), onBack = pop, onLink = { push(Nav.Web(it)) })
             is Nav.HtmlFile -> {
                 val attachment = top.file
@@ -790,6 +831,8 @@ class MainActivity : ComponentActivity() {
                 client, top, settings, onBack = pop,
                 onReply = { editing = null; reply = top.thread to top.message; pop() },
                 onEdit = { reply = null; editing = top.thread to top.message; pop() },
+                onReactions = { push(Nav.Reactions(top.message)) },
+                onInfo = { push(Nav.MessageInfo(top.message)) },
             )
             is Nav.Details -> DetailsPage(
                 client, top.thread, onBack = pop, onTimer = { push(Nav.Timer(top.thread)) }, onRename = { push(Nav.Rename(top.thread)) },
@@ -1297,6 +1340,10 @@ class MainActivity : ComponentActivity() {
         onAttach: () -> Unit,
         onPollVotes: (Long) -> Unit,
         onOpenCallLink: (String) -> Unit,
+        /** A view-once photo, ready to be seen: its file and its message. */
+        onViewOnce: (String, Long) -> Unit,
+        /** "Message" on a contact card: the contact Still knows with one of its numbers. */
+        onChatWith: (Long) -> Unit,
     ) {
         // Start from what was last shown for this conversation: single e-ink frame on the way in,
         // on the way back from another screen, or when loading earlier messages.
@@ -1313,11 +1360,35 @@ class MainActivity : ComponentActivity() {
             if (current.isGroup) client.peekGroupCall(id)
         }
         val activeGroupCallCount = if (current.isGroup && !inCall) (groupPeeks[id]?.activeCount ?: 0) else 0
+        // The first message not read yet when the conversation opened: a line goes above it and the
+        // conversation opens there. Read once before marking it read, and kept while it stays open.
+        var firstUnread by remember(id) { mutableStateOf<Long?>(null) }
+        var unreadKnown by remember(id) { mutableStateOf(false) }
+        LaunchedEffect(id) {
+            val waiting = current.unread
+            // Enough messages to reach the first unread one, within reason.
+            if (waiting >= limit) limit = (waiting + 5).coerceAtMost(MAX_UNREAD_PAGE)
+            val fresh = runCatching { client.messages(id, limit).first() }.getOrNull().orEmpty()
+            firstUnread = fresh.firstOrNull { it.unread && !it.outgoing && !it.isEvent }?.id
+            unreadKnown = true
+        }
         // Opening a conversation with unread messages, or receiving into the open one, marks it read.
         val latestId = messages.lastOrNull()?.id
         val unread = current.unread
-        LaunchedEffect(id, latestId, unread) {
-            if (unread > 0) runCatching { client.markRead(id) }
+        LaunchedEffect(id, latestId, unread, unreadKnown) {
+            if (unreadKnown && unread > 0) runCatching { client.markRead(id) }
+        }
+        // A view-once photo still downloading opens as soon as it is here.
+        var viewOnceWaiting by remember(id) { mutableStateOf<Long?>(null) }
+        LaunchedEffect(messages, viewOnceWaiting) {
+            val waiting = viewOnceWaiting ?: return@LaunchedEffect
+            val m = messages.firstOrNull { it.id == waiting }
+            val path = m?.attachments?.firstOrNull { it.kind == AttachmentKind.Photo }?.path
+            if (m == null || m.viewOnce != false) viewOnceWaiting = null
+            else if (path != null) {
+                viewOnceWaiting = null
+                onViewOnce(path, waiting)
+            }
         }
         // Who an "@" can mention; read again with each message, as a change of members comes as one.
         val mentionable by produceState(emptyList<String>(), id, current.isGroup, latestId) {
@@ -1337,7 +1408,7 @@ class MainActivity : ComponentActivity() {
         ConversationScreen(
             title = current.title,
             label = label,
-            messages = remember(messages, current.isGroup, voiceLengths, activeCallRoomId) {
+            messages = remember(messages, current.isGroup, voiceLengths, activeCallRoomId, firstUnread) {
                 val burstWindowMs = 3 * 60_000L
                 fun sameBurst(a: com.kongeskog.still.bridge.ChatMessage, b: com.kongeskog.still.bridge.ChatMessage): Boolean {
                     if (a.isEvent || b.isEvent) return false
@@ -1398,6 +1469,25 @@ class MainActivity : ComponentActivity() {
                         groupedWithNext = groupedWithNext,
                         callLinkUrl = callLinkUrl,
                         callLinkActive = callLinkActive,
+                        marks = m.styles.mapNotNull { span ->
+                            val mark = when (span.style) {
+                                TextStyle.Bold -> TextMark.Bold
+                                TextStyle.Italic -> TextMark.Italic
+                                TextStyle.Spoiler -> TextMark.Spoiler
+                                TextStyle.Strikethrough -> TextMark.Strikethrough
+                                TextStyle.Monospace -> TextMark.Monospace
+                            }
+                            MarkUi(span.start, span.start + span.length, mark).takeIf { span.length > 0 }
+                        },
+                        preview = m.preview?.let { PreviewUi(it.url, it.title, it.description, siteOf(it.url)) },
+                        contacts = m.contacts.map { ContactCardUi(it.name, it.numbers, canMessage = it.contactId != null) },
+                        viewOnce = when (m.viewOnce) {
+                            null -> null
+                            true -> ViewOnceUi.Viewed
+                            false -> if (m.attachments.any { it.kind == AttachmentKind.Photo }) ViewOnceUi.Photo else ViewOnceUi.Video
+                        },
+                        quoteId = m.quoteId,
+                        firstUnread = m.id == firstUnread,
                     )
                 }
                 items
@@ -1445,6 +1535,24 @@ class MainActivity : ComponentActivity() {
                 { withMicrophone { client.joinGroupCall(id) } }
             } else null,
             onOpenCallLink = onOpenCallLink,
+            onContactMessage = { messageId, index ->
+                messages.firstOrNull { it.id == messageId }?.contacts?.getOrNull(index)?.contactId?.let(onChatWith)
+            },
+            onContactSave = { messageId, index ->
+                messages.firstOrNull { it.id == messageId }?.contacts?.getOrNull(index)?.let(::addToPhoneBook)
+            },
+            onViewOnce = { messageId ->
+                val photo = messages.firstOrNull { it.id == messageId }?.attachments?.firstOrNull { it.kind == AttachmentKind.Photo }
+                val path = photo?.path
+                when {
+                    photo == null -> Unit
+                    path != null -> onViewOnce(path, messageId)
+                    else -> {
+                        viewOnceWaiting = messageId
+                        client.download(photo.id)
+                    }
+                }
+            },
             conversationKey = id,
             onRecordSend = {
                 recorder.finish()?.let { file -> client.enqueueFile(id, file.path, "audio/aac", null, voiceNote = true) }
@@ -1497,7 +1605,10 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun MessagePage(client: SignalClient, nav: Nav.Message, settings: Settings, onBack: () -> Unit, onReply: () -> Unit, onEdit: () -> Unit) {
+    private fun MessagePage(
+        client: SignalClient, nav: Nav.Message, settings: Settings, onBack: () -> Unit, onReply: () -> Unit, onEdit: () -> Unit,
+        onReactions: () -> Unit, onInfo: () -> Unit,
+    ) {
         var loaded by remember(nav.message) { mutableStateOf(false) }
         var message by remember(nav.message) { mutableStateOf<com.kongeskog.still.bridge.ChatMessage?>(null) }
         LaunchedEffect(nav.message) {
@@ -1530,8 +1641,11 @@ class MainActivity : ComponentActivity() {
                 canEndPoll = current.outgoing && current.poll?.ended == false && current.status != MessageStatus.Sending && current.status != MessageStatus.Failed,
                 canSave = current.attachments.any { it.path != null && it.kind != AttachmentKind.Voice },
                 canOpenWith = current.attachments.any { it.path != null && it.kind == AttachmentKind.File },
+                reactions = current.reactions?.takeIf { it.isNotBlank() },
             ),
             onBack = onBack,
+            onReactions = onReactions,
+            onInfo = onInfo,
             onReact = { emoji -> client.react(current.id, emoji); onBack() },
             onReply = onReply,
             onEdit = onEdit,
@@ -1552,6 +1666,52 @@ class MainActivity : ComponentActivity() {
             },
         )
     }
+
+    /** When a message was sent, received and edited, and who got and read it; follows receipts while open. */
+    @Composable
+    private fun MessageInfoPage(client: SignalClient, messageId: Long, onBack: () -> Unit) {
+        var loaded by remember(messageId) { mutableStateOf(false) }
+        val info by produceState<com.kongeskog.still.bridge.MessageInfo?>(null, messageId) {
+            client.messageInfo(messageId).collect { value = it; loaded = true }
+        }
+        val current = info
+        if (current == null) {
+            if (loaded) LaunchedEffect(Unit) { onBack() }
+            return
+        }
+        val times = buildList {
+            add(getString(UiR.string.info_sent) to fullTime(current.sentAt))
+            if (!current.outgoing) add(getString(UiR.string.info_received) to fullTime(current.receivedAt))
+            current.editedAt?.let { add(getString(UiR.string.info_edited) to fullTime(it)) }
+        }
+        val recipients = if (!current.outgoing) emptyList() else current.recipients.map { r ->
+            val readAt = r.readAt
+            val deliveredAt = r.deliveredAt
+            r.name to when {
+                readAt != null -> getString(UiR.string.info_read_at, fullTime(readAt))
+                deliveredAt != null -> getString(UiR.string.info_delivered_at, fullTime(deliveredAt))
+                else -> getString(UiR.string.info_not_delivered)
+            }
+        }
+        val ui = MessageInfoUi(times, recipients)
+        MessageInfoScreen(ui, onBack)
+    }
+
+    /** Opens the phone book with a new contact filled in from a contact card. */
+    private fun addToPhoneBook(card: com.kongeskog.still.bridge.SharedContact) {
+        val intent = Intent(ContactsContract.Intents.Insert.ACTION).apply {
+            type = ContactsContract.RawContacts.CONTENT_TYPE
+            putExtra(ContactsContract.Intents.Insert.NAME, card.name)
+            card.numbers.getOrNull(0)?.let { putExtra(ContactsContract.Intents.Insert.PHONE, it) }
+            card.numbers.getOrNull(1)?.let { putExtra(ContactsContract.Intents.Insert.SECONDARY_PHONE, it) }
+            card.numbers.getOrNull(2)?.let { putExtra(ContactsContract.Intents.Insert.TERTIARY_PHONE, it) }
+        }
+        runCatching { startActivity(intent) }.onFailure { Log.w("Still", "No phone book to add a contact to") }
+    }
+
+    /** The site a link is on, without "www.": what a link preview names below its text. */
+    private fun siteOf(url: String): String =
+        runCatching { Uri.parse(url).host }.getOrNull()?.removePrefix("www.") ?: url
 
     /** Who voted for what in one poll; follows new votes while open. */
     @Composable

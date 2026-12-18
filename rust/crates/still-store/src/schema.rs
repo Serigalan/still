@@ -191,7 +191,9 @@ CREATE TABLE IF NOT EXISTS room_master_table (
 "#;
 
 /// Tables added after v12: polls, conversations marked unread, pins, archived and unread
-/// marks changed here that the account does not know yet, and call links. Creating them needs no version
+/// marks changed here that the account does not know yet, call links, and what a message carries
+/// besides its text: styles, a link preview, shared contacts, whether it can be viewed once, and
+/// who received or read it. Creating them needs no version
 /// change, so an older Still can still open the database.
 const CREATE_ADDED_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS `pending_pin` (
@@ -241,6 +243,42 @@ CREATE TABLE IF NOT EXISTS `call_link` (
     `requireApproval` INTEGER NOT NULL DEFAULT 1,
     `revoked` INTEGER NOT NULL DEFAULT 0,
     `createdAt` INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS `body_style` (
+    `messageId` INTEGER NOT NULL,
+    `start` INTEGER NOT NULL,
+    `length` INTEGER NOT NULL,
+    `style` INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS `index_body_style_messageId` ON `body_style` (`messageId`);
+
+CREATE TABLE IF NOT EXISTS `link_preview` (
+    `messageId` INTEGER PRIMARY KEY NOT NULL,
+    `url` TEXT NOT NULL,
+    `title` TEXT,
+    `description` TEXT
+);
+
+CREATE TABLE IF NOT EXISTS `shared_contact` (
+    `messageId` INTEGER NOT NULL,
+    `position` INTEGER NOT NULL,
+    `name` TEXT NOT NULL,
+    `numbers` TEXT NOT NULL,
+    PRIMARY KEY(`messageId`, `position`)
+);
+
+CREATE TABLE IF NOT EXISTS `view_once` (
+    `messageId` INTEGER PRIMARY KEY NOT NULL,
+    `opened` INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS `receipt` (
+    `messageId` INTEGER NOT NULL,
+    `recipientId` INTEGER NOT NULL,
+    `deliveredAt` INTEGER,
+    `readAt` INTEGER,
+    PRIMARY KEY(`messageId`, `recipientId`)
 );
 "#;
 

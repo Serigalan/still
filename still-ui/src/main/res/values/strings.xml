@@ -224,4 +224,25 @@
     <string name="call_link_guest">Guest</string>
     <string name="clipboard_empty">Clipboard is empty.</string>
     <string name="call_link_update_failed">Could not update call link.</string>
+    <string name="spoiler_expand">Expand</string>
+    <string name="spoiler_collapse">Collapse</string>
+    <string name="new_messages">New messages</string>
+    <string name="shared_contact">Contact</string>
+    <string name="write_message">Message</string>
+    <string name="add_to_contacts">Add to contacts</string>
+    <string name="view_once_photo">View-once photo</string>
+    <string name="view_once_view">View photo</string>
+    <string name="view_once_viewed">Viewed</string>
+    <string name="view_once_video">View-once video. Open it in Signal.</string>
+    <string name="view_once_hint">Viewed once: it is deleted when you go back.</string>
+    <string name="reactions">Reactions</string>
+    <string name="message_info">Info</string>
+    <string name="info_sent">Sent</string>
+    <string name="info_received">Received</string>
+    <string name="info_edited">Edited</string>
+    <string name="info_recipients">Sent to</string>
+    <string name="info_read_at">Read %1$s</string>
+    <string name="info_delivered_at">Delivered %1$s</string>
+    <string name="info_not_delivered">Not delivered yet</string>
+    <string name="go_to_quoted">Go to the message replied to</string>
 </resources>

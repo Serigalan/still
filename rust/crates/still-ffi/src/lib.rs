@@ -262,6 +262,67 @@ pub struct FfiChatMessage {
     pub attachments: Vec<FfiChatAttachment>,
     pub poll: Option<FfiPoll>,
     pub is_event: bool,
+    pub styles: Vec<FfiStyleSpan>,
+    pub preview: Option<FfiLinkPreview>,
+    pub contacts: Vec<FfiSharedContact>,
+    /// `Some(opened)` for a photo or video that can be viewed once.
+    pub view_once: Option<bool>,
+    pub unread: bool,
+    pub quote_id: Option<i64>,
+}
+
+/// A styled part of a message's text, in UTF-16 code units. `style`: 1 bold, 2 italic,
+/// 3 spoiler, 4 strikethrough, 5 monospace.
+#[data]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiStyleSpan {
+    pub start: i32,
+    pub length: i32,
+    pub style: i32,
+}
+
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiLinkPreview {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+}
+
+/// A contact card; `contact_id` names someone Still knows on Signal with one of its numbers.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiSharedContact {
+    pub name: String,
+    pub numbers: Vec<String>,
+    pub contact_id: Option<i64>,
+}
+
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiReaction {
+    pub name: String,
+    pub emoji: String,
+}
+
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiReceipt {
+    pub name: String,
+    pub delivered_at: Option<i64>,
+    pub read_at: Option<i64>,
+}
+
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiMessageInfo {
+    pub outgoing: bool,
+    pub sent_at: i64,
+    pub received_at: i64,
+    pub edited_at: Option<i64>,
+    pub status: i32,
+    pub is_group: bool,
+    pub recipients: Vec<FfiReceipt>,
 }
 
 #[data]
@@ -786,6 +847,45 @@ impl StillCore {
             .into_iter()
             .map(|names| FfiPollVoters { names })
             .collect())
+    }
+
+    /// Who reacted to a message, and with what.
+    pub fn reactions(&self, message_id: i64) -> Result<Vec<FfiReaction>, StillFfiError> {
+        let list = self.inner.reactions(message_id).map_err(to_ffi_err)?;
+        Ok(list
+            .into_iter()
+            .map(|r| FfiReaction {
+                name: r.name,
+                emoji: r.emoji,
+            })
+            .collect())
+    }
+
+    /// When a message was sent, received and edited, and who got and read an outgoing one.
+    pub fn message_info(&self, message_id: i64) -> Result<Option<FfiMessageInfo>, StillFfiError> {
+        let info = self.inner.message_info(message_id).map_err(to_ffi_err)?;
+        Ok(info.map(|i| FfiMessageInfo {
+            outgoing: i.outgoing,
+            sent_at: i.sent_at,
+            received_at: i.received_at,
+            edited_at: i.edited_at,
+            status: i.status,
+            is_group: i.is_group,
+            recipients: i
+                .recipients
+                .into_iter()
+                .map(|r| FfiReceipt {
+                    name: r.name,
+                    delivered_at: r.delivered_at,
+                    read_at: r.read_at,
+                })
+                .collect(),
+        }))
+    }
+
+    /// A view-once message was shown and closed: what it showed is deleted.
+    pub fn view_once_opened(&self, message_id: i64) -> Result<(), StillFfiError> {
+        self.inner.view_once_opened(message_id).map_err(to_ffi_err)
     }
 
     pub fn messages(
@@ -1456,6 +1556,32 @@ fn map_chat_message(m: still_core::engine::ChatMessage) -> FfiChatMessage {
                 .collect(),
         }),
         is_event: m.is_event,
+        styles: m
+            .styles
+            .into_iter()
+            .map(|st| FfiStyleSpan {
+                start: st.start as i32,
+                length: st.length as i32,
+                style: st.style as i32,
+            })
+            .collect(),
+        preview: m.preview.map(|p| FfiLinkPreview {
+            url: p.url,
+            title: p.title,
+            description: p.description,
+        }),
+        contacts: m
+            .contacts
+            .into_iter()
+            .map(|c| FfiSharedContact {
+                name: c.name,
+                numbers: c.numbers,
+                contact_id: c.contact_id,
+            })
+            .collect(),
+        view_once: m.view_once,
+        unread: m.unread,
+        quote_id: m.quote_id,
     }
 }
 

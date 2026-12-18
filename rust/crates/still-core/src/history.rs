@@ -35,6 +35,7 @@ use still_store::chats::{
 use tokio::sync::watch;
 
 use crate::Result;
+use crate::formatting::{self, MentionAt, StyleAt, StyleSpan, TextStyle};
 use crate::labels::{Labels, fill};
 use crate::processor::poll_snippet;
 use crate::receive::ReceiveLoop;
@@ -608,13 +609,16 @@ fn import_chat_item(
         .map(extract_backup_attachments)
         .unwrap_or_default();
 
+    let mut styles: Vec<StyleSpan> = Vec::new();
     let (body, snippet_fallback): (Option<String>, Option<String>) =
         if let Some(poll) = poll.as_ref() {
             (Some(poll.question.clone()), None)
         } else if let Some(std_msg) = standard.as_ref() {
-            let text = std_msg
+            let (text, spans) = std_msg
                 .message(2)
-                .and_then(|t| render_backup_text(dao, self_aci, &t, labels));
+                .map(|t| render_backup_styled(dao, self_aci, &t, labels))
+                .unwrap_or_default();
+            styles = spans;
             let media_label = std_msg.messages(3).first().map(|file| {
                 if file.u64(2) == Some(1) {
                     labels.voice_note.clone()
@@ -703,6 +707,13 @@ fn import_chat_item(
         kind: MESSAGE_KIND_NORMAL,
         revision_at: None,
     })?;
+    if !styles.is_empty() {
+        let rows: Vec<(u32, u32, i32)> = styles
+            .iter()
+            .map(|st| (st.start, st.length, st.style as i32))
+            .collect();
+        dao.set_body_styles(msg_id, &rows)?;
+    }
 
     for mut att in imported_attachments {
         att.message_id = msg_id;
@@ -893,43 +904,56 @@ fn render_backup_text(
     text: &RawProto,
     labels: &Labels,
 ) -> Option<String> {
-    let body = text.string(1)?;
+    render_backup_styled(dao, self_aci, text, labels).0
+}
+
+/// A backup's `Text`: the body with the names of mentioned people written in, and its styles.
+fn render_backup_styled(
+    dao: &ChatDao<'_>,
+    self_aci: &str,
+    text: &RawProto,
+    labels: &Labels,
+) -> (Option<String>, Vec<StyleSpan>) {
+    let Some(body) = text.string(1) else {
+        return (None, Vec::new());
+    };
     if body.trim().is_empty() {
-        return None;
+        return (None, Vec::new());
     }
-    let mut mentions: Vec<(usize, usize, String)> = text
-        .messages(2)
-        .into_iter()
-        .filter_map(|range| {
-            let aci = parse_aci(None, range.bytes(3))?;
-            let start = range.u64(1).unwrap_or(0) as usize;
-            let len = range.u64(2).unwrap_or(1) as usize;
-            Some((start, len, aci.service_id_string()))
-        })
-        .collect();
-    if mentions.is_empty() {
-        return Some(body);
-    }
-    mentions.sort_by_key(|m| std::cmp::Reverse(m.0));
-    let mut utf16: Vec<u16> = body.encode_utf16().collect();
-    for (start, len, aci_str) in mentions {
-        let end = start.saturating_add(len);
-        if end > utf16.len() {
-            continue;
+    let mut mentions = Vec::new();
+    let mut styles = Vec::new();
+    for range in text.messages(2) {
+        let start = range.u64(1).unwrap_or(0) as usize;
+        let length = range.u64(2).unwrap_or(1) as usize;
+        if let Some(aci) = parse_aci(None, range.bytes(3)) {
+            let aci_str = aci.service_id_string();
+            let name = if aci_str == self_aci {
+                labels.mention_you.clone()
+            } else {
+                dao.name_of(&aci_str)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| labels.mention_someone.clone())
+            };
+            mentions.push(MentionAt {
+                start,
+                length,
+                name,
+            });
+        } else if let Some(style) = range.u64(4).and_then(|v| TextStyle::from_proto(v as i32)) {
+            styles.push(StyleAt {
+                start,
+                length,
+                style,
+            });
         }
-        let name = if aci_str == self_aci {
-            labels.mention_you.clone()
-        } else {
-            dao.name_of(&aci_str)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| labels.mention_someone.clone())
-        };
-        let replacement: Vec<u16> = format!("@{name}").encode_utf16().collect();
-        utf16.splice(start..end, replacement);
     }
-    let rendered = String::from_utf16_lossy(&utf16);
-    (!rendered.trim().is_empty()).then_some(rendered)
+    let (rendered, spans) = formatting::render(&body, &mentions, &styles);
+    if rendered.trim().is_empty() {
+        (None, Vec::new())
+    } else {
+        (Some(rendered), spans)
+    }
 }
 
 fn join_opt(given: Option<&str>, family: Option<&str>) -> Option<String> {

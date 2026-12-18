@@ -224,4 +224,25 @@
     <string name="call_link_guest">Gast</string>
     <string name="clipboard_empty">Zwischenablage ist leer.</string>
     <string name="call_link_update_failed">Anruflink konnte nicht aktualisiert werden.</string>
+    <string name="spoiler_expand">Ausklappen</string>
+    <string name="spoiler_collapse">Einklappen</string>
+    <string name="new_messages">Neue Nachrichten</string>
+    <string name="shared_contact">Kontakt</string>
+    <string name="write_message">Nachricht</string>
+    <string name="add_to_contacts">Ins Telefonbuch</string>
+    <string name="view_once_photo">Einmal-Foto</string>
+    <string name="view_once_view">Foto ansehen</string>
+    <string name="view_once_viewed">Angesehen</string>
+    <string name="view_once_video">Einmal-Video. Öffne es in Signal.</string>
+    <string name="view_once_hint">Nur einmal ansehbar: Beim Zurückgehen wird es gelöscht.</string>
+    <string name="reactions">Reaktionen</string>
+    <string name="message_info">Info</string>
+    <string name="info_sent">Gesendet</string>
+    <string name="info_received">Empfangen</string>
+    <string name="info_edited">Bearbeitet</string>
+    <string name="info_recipients">Gesendet an</string>
+    <string name="info_read_at">Gelesen %1$s</string>
+    <string name="info_delivered_at">Zugestellt %1$s</string>
+    <string name="info_not_delivered">Noch nicht zugestellt</string>
+    <string name="go_to_quoted">Zur beantworteten Nachricht</string>
 </resources>

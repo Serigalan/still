@@ -497,6 +497,9 @@ impl SendQueue {
         edit_of: Option<u64>,
     ) -> SendAttempt {
         let ts = dm.timestamp.unwrap_or_else(|| now_millis() as u64);
+        if edit_of.is_none() && !delivered.is_empty() {
+            self.note_sent_to(ts as i64, delivered);
+        }
         let exp_start = if dm.expire_timer.unwrap_or(0) > 0 {
             Some(ts)
         } else {
@@ -543,6 +546,52 @@ impl SendQueue {
             ..Default::default()
         };
         self.send_sync_content(auth_ws, ts, &content, false).await
+    }
+
+    /// Tells our other devices that the view-once message `sender_aci` sent at `sent_at` was opened.
+    pub async fn send_view_once_open(
+        &self,
+        auth_ws: &ChatConnection,
+        sender_aci: &str,
+        sent_at: u64,
+    ) {
+        let Some(aci) = parse_aci(Some(sender_aci), None) else {
+            return;
+        };
+        let sync = Content {
+            content: Some(content::Content::SyncMessage(SyncMessage {
+                content: Some(sync_message::Content::ViewOnceOpen(
+                    sync_message::ViewOnceOpen {
+                        sender_aci: Some(aci.service_id_string()),
+                        sender_aci_binary: Some(aci.service_id_binary()),
+                        timestamp: Some(sent_at),
+                    },
+                )),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let now = now_millis() as u64;
+        let _ = self.send_sync_content(auth_ws, now, &sync, false).await;
+    }
+
+    /// Notes who received the message sent at `sent_at`, for its details.
+    fn note_sent_to(&self, sent_at: i64, delivered: &[(Aci, bool)]) {
+        let noted = self.store.transaction(|conn| {
+            let dao = ChatDao::new(conn);
+            let Some(message) = dao.message_by(sent_at, None)? else {
+                return Ok(());
+            };
+            for (aci, _) in delivered {
+                if let Some(r) = dao.recipient_by_aci(&aci.service_id_string())? {
+                    dao.note_sent_to(message.id, r.id)?;
+                }
+            }
+            Ok(())
+        });
+        if let Err(e) = noted {
+            log::warn!("Could not note who received a message: {e}");
+        }
     }
 
     // --- Immediate user & protocol actions ---

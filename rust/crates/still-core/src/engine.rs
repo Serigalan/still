@@ -41,6 +41,7 @@ use crate::calls::{
     resolve_display_names, send_call_signaling,
 };
 use crate::directory::Directory;
+use crate::formatting::{StyleSpan, TextStyle};
 use crate::history;
 use crate::labels::{Labels, SharedLabels};
 use crate::linking;
@@ -190,6 +191,141 @@ pub struct ChatMessage {
     pub attachments: Vec<ChatAttachment>,
     pub poll: Option<ChatPoll>,
     pub is_event: bool,
+    /// Bold, italic, strikethrough, monospace and spoiler parts of `body`.
+    pub styles: Vec<StyleSpan>,
+    pub preview: Option<ChatLinkPreview>,
+    pub contacts: Vec<ChatContact>,
+    /// `Some(opened)` for a photo or video that can be viewed once.
+    pub view_once: Option<bool>,
+    /// Not yet read when the conversation was last listed.
+    pub unread: bool,
+    /// The quoted message, if it is in this conversation.
+    pub quote_id: Option<i64>,
+}
+
+/// The preview of a link in a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatLinkPreview {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+}
+
+/// A contact card in a message. `contact_id` is set when Still knows someone with one of its
+/// numbers on Signal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatContact {
+    pub name: String,
+    pub numbers: Vec<String>,
+    pub contact_id: Option<i64>,
+}
+
+/// Who reacted to a message, and with what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReactionInfo {
+    pub name: String,
+    pub emoji: String,
+}
+
+/// When one recipient got an outgoing message and read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptInfo {
+    pub name: String,
+    pub delivered_at: Option<i64>,
+    pub read_at: Option<i64>,
+}
+
+/// What is known about a message beyond what its bubble shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageInfo {
+    pub outgoing: bool,
+    pub sent_at: i64,
+    pub received_at: i64,
+    /// When it was last edited.
+    pub edited_at: Option<i64>,
+    /// 0=Sending, 1=Sent, 2=Delivered, 3=Read, 4=Failed
+    pub status: i32,
+    pub is_group: bool,
+    /// For an outgoing message: everyone it was sent to.
+    pub recipients: Vec<ReceiptInfo>,
+}
+
+/// Styles, previews, contacts and view-once marks of the messages of one thread.
+#[derive(Default)]
+struct Extras {
+    styles: std::collections::HashMap<i64, Vec<StyleSpan>>,
+    previews: std::collections::HashMap<i64, ChatLinkPreview>,
+    contacts: std::collections::HashMap<i64, Vec<ChatContact>>,
+    view_once: std::collections::HashMap<i64, bool>,
+}
+
+impl Extras {
+    fn load(dao: &ChatDao<'_>, thread_id: i64) -> still_store::Result<Self> {
+        let mut extras = Self::default();
+        for (id, start, length, style) in dao.body_styles_for_thread(thread_id)? {
+            if let Some(style) = TextStyle::from_proto(style) {
+                extras.styles.entry(id).or_default().push(StyleSpan {
+                    start,
+                    length,
+                    style,
+                });
+            }
+        }
+        for p in dao.link_previews_for_thread(thread_id)? {
+            extras.previews.insert(
+                p.message_id,
+                ChatLinkPreview {
+                    url: p.url,
+                    title: p.title,
+                    description: p.description,
+                },
+            );
+        }
+        for c in dao.shared_contacts_for_thread(thread_id)? {
+            let mut contact_id = None;
+            for number in &c.numbers {
+                contact_id = dao.recipient_id_by_e164(&normalize_e164(number))?;
+                if contact_id.is_some() {
+                    break;
+                }
+            }
+            extras
+                .contacts
+                .entry(c.message_id)
+                .or_default()
+                .push(ChatContact {
+                    name: c.name,
+                    numbers: c.numbers,
+                    contact_id,
+                });
+        }
+        extras.view_once = dao.view_once_for_thread(thread_id)?.into_iter().collect();
+        Ok(extras)
+    }
+
+    /// Fills in what belongs to `m`. A placeholder body that only names what the message
+    /// carries is left out when the bubble shows the thing itself.
+    fn fill(&mut self, m: &mut ChatMessage, labels: &Labels) {
+        m.styles = self.styles.remove(&m.id).unwrap_or_default();
+        m.preview = self.previews.remove(&m.id);
+        m.contacts = self.contacts.remove(&m.id).unwrap_or_default();
+        m.view_once = self.view_once.get(&m.id).copied();
+        if (!m.contacts.is_empty() && m.body == labels.contact)
+            || (m.view_once.is_some() && m.body == labels.view_once)
+        {
+            m.body.clear();
+        }
+    }
+}
+
+/// Phone numbers as Signal stores them: `+` and digits only.
+fn normalize_e164(number: &str) -> String {
+    let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+    if number.trim_start().starts_with("00") {
+        format!("+{}", digits.trim_start_matches("00"))
+    } else {
+        format!("+{digits}")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -860,13 +996,14 @@ impl StillEngine {
 
     pub fn messages(&self, thread_id: i64, limit: i32) -> Result<Vec<ChatMessage>> {
         let labels = self.labels.get();
-        let (self_aci, rows, files, polls) = self.store.with_conn(|conn| {
+        let (self_aci, rows, files, polls, mut extras) = self.store.with_conn(|conn| {
             let aci = AccountDao::new(conn).aci()?;
             let dao = ChatDao::new(conn);
             let rows = dao.messages(thread_id, limit.max(1) as i64)?;
             let files = dao.attachments_for_thread(thread_id)?;
             let polls = dao.polls_for_thread(thread_id)?;
-            Ok((aci, rows, files, polls))
+            let extras = Extras::load(&dao, thread_id)?;
+            Ok((aci, rows, files, polls, extras))
         })?;
         let mut polls: std::collections::HashMap<i64, ChatPoll> =
             polls.iter().map(|p| (p.message_id, map_poll(p))).collect();
@@ -923,7 +1060,7 @@ impl StillEngine {
                     format!("{author}: {qt}")
                 });
                 let attachments = by_msg.remove(&row.id).unwrap_or_default();
-                ChatMessage {
+                let mut message = ChatMessage {
                     id: row.id,
                     outgoing,
                     sender,
@@ -936,7 +1073,15 @@ impl StillEngine {
                     attachments,
                     poll: polls.remove(&row.id),
                     is_event: row.kind == 1,
-                }
+                    styles: Vec::new(),
+                    preview: None,
+                    contacts: Vec::new(),
+                    view_once: None,
+                    unread: row.unread,
+                    quote_id: row.quote_target_id,
+                };
+                extras.fill(&mut message, &labels);
+                message
             })
             .collect())
     }
@@ -1018,7 +1163,7 @@ impl StillEngine {
             } else {
                 Some(reaction_list.join(" "))
             };
-            Ok(Some(ChatMessage {
+            let mut message = ChatMessage {
                 id: row.id,
                 outgoing: row.sender_id.is_none(),
                 sender,
@@ -1031,9 +1176,115 @@ impl StillEngine {
                 attachments,
                 poll: dao.poll(message_id)?.as_ref().map(map_poll),
                 is_event: row.kind == 1,
-            }))
+                styles: Vec::new(),
+                preview: None,
+                contacts: Vec::new(),
+                view_once: None,
+                unread: row.unread,
+                quote_id: None,
+            };
+            Extras::load(&dao, row.thread_id)?.fill(&mut message, &labels);
+            Ok(Some(message))
         })?;
         Ok(lookup)
+    }
+
+    /// Who reacted to a message, and with what; the user is named as "You".
+    pub fn reactions(&self, message_id: i64) -> Result<Vec<ReactionInfo>> {
+        let labels = self.labels.get();
+        let rows = self
+            .store
+            .with_conn(|conn| ChatDao::new(conn).reactions_with_names(message_id))?;
+        let self_aci = self.store.with_conn(|conn| AccountDao::new(conn).aci())?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let own =
+                    r.reactor_id == 0 || (r.reactor_aci.is_some() && r.reactor_aci == self_aci);
+                ReactionInfo {
+                    name: if own {
+                        labels.you.clone()
+                    } else {
+                        r.reactor_name.unwrap_or_else(|| labels.unknown.clone())
+                    },
+                    emoji: r.emoji,
+                }
+            })
+            .collect())
+    }
+
+    /// When a message was sent, received and edited, and for an outgoing one who got and read it.
+    pub fn message_info(&self, message_id: i64) -> Result<Option<MessageInfo>> {
+        let labels = self.labels.get();
+        Ok(self.store.with_conn(|conn| {
+            let dao = ChatDao::new(conn);
+            let Some(row) = dao.message(message_id)? else {
+                return Ok(None);
+            };
+            let is_group = dao
+                .thread(row.thread_id)?
+                .is_some_and(|t| t.group_id.is_some());
+            let outgoing = row.sender_id.is_none();
+            let mut recipients: Vec<ReceiptInfo> = if outgoing {
+                dao.receipts(message_id)?
+                    .into_iter()
+                    .map(|r| ReceiptInfo {
+                        name: r.name.unwrap_or_else(|| labels.unknown.clone()),
+                        delivered_at: r.delivered_at,
+                        read_at: r.read_at,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            recipients.sort_by(|a, b| {
+                b.read_at
+                    .is_some()
+                    .cmp(&a.read_at.is_some())
+                    .then(b.delivered_at.is_some().cmp(&a.delivered_at.is_some()))
+                    .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            });
+            Ok(Some(MessageInfo {
+                outgoing,
+                sent_at: row.sent_at,
+                received_at: row.received_at,
+                edited_at: row.edited.then_some(row.revision_at).flatten(),
+                status: row.status.clamp(0, 4),
+                is_group,
+                recipients,
+            }))
+        })?)
+    }
+
+    /// A view-once message was opened and closed here: deletes what it showed, and tells our
+    /// other devices so that they let it go too.
+    pub fn view_once_opened(&self, message_id: i64) -> Result<()> {
+        let sender = self.store.transaction(|conn| {
+            let dao = ChatDao::new(conn);
+            let Some(row) = dao.message(message_id)? else {
+                return Ok(None);
+            };
+            if dao.view_once(message_id)?.is_none() {
+                return Ok(None);
+            }
+            crate::processor::forget_view_once(&dao, message_id)?;
+            let aci = match row.sender_id {
+                Some(sid) => dao.recipient(sid)?.and_then(|r| r.aci),
+                None => None,
+            };
+            Ok(aci.map(|a| (a, row.sent_at)))
+        })?;
+        self.events.on_data_changed();
+        if let (Some((aci, sent_at)), Some(sess)) = (sender, self.running_session()) {
+            self.runtime.spawn(async move {
+                if let Some(auth_ws) = sess.receive_loop.active_connection().await {
+                    sess.send_queue
+                        .send_view_once_open(&auth_ws, &aci, sent_at as u64)
+                        .await;
+                }
+            });
+        }
+        Ok(())
     }
 
     /// Who chose each option of a poll, by name and in the order they voted; empty when the

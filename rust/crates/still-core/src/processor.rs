@@ -3,8 +3,9 @@
 //! Full Rust port of Kotlin `EnvelopeProcessor.kt`:
 //! - Incoming `DataMessage`, `EditMessage`, `CallMessage` (offer event), `SyncMessage` (sent + read),
 //!   `ReceiptMessage` (delivery + read ticks)
-//! - Reactions, delete-for-everyone, polls (create, vote, end), mentions (`@name`), link preview
-//!   titles, placeholders (view-once, stickers, contacts, payments, badges), disappearing timers, group stale marks
+//! - Reactions, delete-for-everyone, polls (create, vote, end), mentions (`@name`), text styles,
+//!   link previews, shared contacts, view-once media, placeholders (stickers, payments, badges),
+//!   receipts per recipient, disappearing timers, group stale marks
 //! - Local outgoing / edit / delete / clear / timeline event helpers + orphan attachment file cleanup.
 
 use std::sync::Arc;
@@ -21,12 +22,13 @@ use still_signal::proto::signalservice::{
 use still_store::StillStore;
 use still_store::call_links::CallLinkDao;
 use still_store::chats::{
-    AttachmentRow, ChatDao, MESSAGE_KIND_EVENT, MESSAGE_KIND_NORMAL, MESSAGE_STATUS_DELIVERED,
-    MESSAGE_STATUS_READ, MESSAGE_STATUS_SENDING, MESSAGE_STATUS_SENT, MessageRow, PollRow,
-    PollVoteRow, RecipientRow, ThreadRow,
+    AttachmentRow, ChatDao, LinkPreviewRow, MESSAGE_KIND_EVENT, MESSAGE_KIND_NORMAL,
+    MESSAGE_STATUS_DELIVERED, MESSAGE_STATUS_READ, MESSAGE_STATUS_SENDING, MESSAGE_STATUS_SENT,
+    MessageRow, PollRow, PollVoteRow, RecipientRow, SharedContactRow, ThreadRow,
 };
 
 use crate::Result;
+use crate::formatting::{self, MentionAt, StyleAt, StyleSpan, TextStyle};
 use crate::labels::{Labels, SharedLabels, fill};
 use crate::platform::{EventSink, NewMessage};
 
@@ -128,6 +130,10 @@ impl EnvelopeProcessor {
                         if let Some(edit) = sent.edit_message.as_ref() {
                             self.apply_edit(&dao, edit, None, now)?;
                         }
+                    } else if let Some(sync_message::Content::ViewOnceOpen(open)) =
+                        sync.content.as_ref()
+                    {
+                        self.apply_view_once_open(&dao, open)?;
                     } else if let Some(sync_message::Content::CallLinkUpdate(clu)) =
                         sync.content.as_ref()
                         && let Some(root_key) = clu.root_key.as_deref()
@@ -148,7 +154,12 @@ impl EnvelopeProcessor {
                     }
                 }
                 Some(content::Content::ReceiptMessage(rm)) => {
-                    self.apply_receipt(&dao, rm)?;
+                    let from = if sender_aci != self.self_aci {
+                        Some(self.upsert_recipient(&dao, sender_aci, sender_e164)?)
+                    } else {
+                        None
+                    };
+                    self.apply_receipt(&dao, rm, from, server_timestamp.unwrap_or(now))?;
                 }
                 _ => {}
             }
@@ -368,7 +379,7 @@ impl EnvelopeProcessor {
         if let Some(gcu) = message.group_call_update.as_ref() {
             group_call_updates.push((thread, gcu.era_id.clone().filter(|e| !e.is_empty())));
         }
-        let body = self.render_text(dao, message)?;
+        let (body, styles) = self.render_styled(dao, message)?;
         let displayable = is_displayable(message, body.as_deref());
         apply_timer(dao, thread, message, displayable)?;
         let Some(sent_at) = message.timestamp.map(|t| t as i64) else {
@@ -389,6 +400,7 @@ impl EnvelopeProcessor {
             now,
             message,
             body.as_deref(),
+            &styles,
             1,
             None,
         )?
@@ -435,7 +447,7 @@ impl EnvelopeProcessor {
             group_call_updates.push((thread, gcu.era_id.clone().filter(|e| !e.is_empty())));
         }
 
-        let body = self.render_text(dao, message)?;
+        let (body, styles) = self.render_styled(dao, message)?;
         let displayable = is_displayable(message, body.as_deref());
         apply_timer(dao, thread, message, displayable)?;
         let Some(sent_at) = sent.timestamp.or(message.timestamp).map(|t| t as i64) else {
@@ -454,9 +466,21 @@ impl EnvelopeProcessor {
                 now,
                 message,
                 body.as_deref(),
+                &styles,
                 0,
                 sent.expiration_start_timestamp.map(|t| t as i64),
             )?;
+            if let Some(stored) = dao.message_by(sent_at, None)? {
+                for status in &sent.unidentified_status {
+                    if let Some(dest) = parse_service_id(
+                        status.destination_service_id.as_deref(),
+                        status.destination_service_id_binary.as_deref(),
+                    ) {
+                        let rid = self.upsert_recipient(dao, &dest.service_id_string(), None)?;
+                        dao.note_sent_to(stored.id, rid)?;
+                    }
+                }
+            }
         }
         let _ = dao.mark_thread_read(thread, now)?;
         Ok(Some(thread))
@@ -570,11 +594,13 @@ impl EnvelopeProcessor {
         let Some(dm) = edit.data_message.as_ref() else {
             return Ok(());
         };
-        let Some(body) = self.render_text(dao, dm)? else {
+        let (Some(body), styles) = self.render_styled(dao, dm)? else {
             return Ok(());
         };
         let rev_at = dm.timestamp.map(|t| t as i64).unwrap_or(now);
         dao.edit_message(target.id, Some(&body), rev_at)?;
+        dao.set_body_styles(target.id, &style_rows(&styles))?;
+        dao.set_link_preview(target.id, link_preview_of(dm, target.id).as_ref())?;
         if dao.last_message(target.thread_id)?.map(|m| m.id) == Some(target.id) {
             let snip = make_snippet_count(&self.labels.get(), Some(&body), target.attachment_count);
             dao.set_snippet(target.thread_id, Some(&snip))?;
@@ -609,10 +635,13 @@ impl EnvelopeProcessor {
         Ok((left == 0).then_some(thread))
     }
 
+    /// Raises the ticks of our messages, and notes who the receipt came from and when.
     fn apply_receipt(
         &self,
         dao: &ChatDao<'_>,
         receipt: &ReceiptMessage,
+        from: Option<i64>,
+        at: i64,
     ) -> still_store::Result<()> {
         let status = match receipt.r#type() {
             receipt_message::Type::Delivery => MESSAGE_STATUS_DELIVERED,
@@ -620,7 +649,35 @@ impl EnvelopeProcessor {
             _ => return Ok(()),
         };
         let timestamps: Vec<i64> = receipt.timestamp.iter().map(|&t| t as i64).collect();
-        dao.raise_status(&timestamps, status)
+        dao.raise_status(&timestamps, status)?;
+        if let Some(from) = from {
+            dao.note_receipt(&timestamps, from, status == MESSAGE_STATUS_READ, at)?;
+        }
+        Ok(())
+    }
+
+    /// Another of our devices opened a view-once message: it cannot be opened here any more.
+    fn apply_view_once_open(
+        &self,
+        dao: &ChatDao<'_>,
+        open: &sync_message::ViewOnceOpen,
+    ) -> still_store::Result<()> {
+        let Some(aci) = parse_service_id(
+            open.sender_aci.as_deref(),
+            open.sender_aci_binary.as_deref(),
+        ) else {
+            return Ok(());
+        };
+        let Some(sender) = dao.recipient_by_aci(&aci.service_id_string())? else {
+            return Ok(());
+        };
+        let Some(sent_at) = open.timestamp.map(|t| t as i64) else {
+            return Ok(());
+        };
+        if let Some(message) = dao.message_by(sent_at, Some(sender.id))? {
+            forget_view_once(dao, message.id)?;
+        }
+        Ok(())
     }
 
     fn record_call_offer(
@@ -655,74 +712,64 @@ impl EnvelopeProcessor {
         }))
     }
 
-    fn render_text(
+    /// The text to store for a message, with the names of mentioned people written in, and the
+    /// styles over that text. A message without text gets a placeholder and no styles.
+    fn render_styled(
         &self,
         dao: &ChatDao<'_>,
         message: &DataMessage,
-    ) -> still_store::Result<Option<String>> {
+    ) -> still_store::Result<(Option<String>, Vec<StyleSpan>)> {
+        use still_signal::proto::signalservice::body_range::AssociatedValue;
+
         if let Some(poll) = poll_of(message) {
-            return Ok(Some(poll.question));
+            return Ok((Some(poll.question), Vec::new()));
         }
         let labels = self.labels.get();
-        let mut body = message.body.clone();
-        if let Some(ref mut text) = body {
-            // Signal mention offsets are UTF-16 code units; replace from highest start downward.
-            let mut mentions: Vec<_> = message
-                .body_ranges
-                .iter()
-                .filter_map(|r| {
-                    let aci = match r.associated_value.as_ref()? {
-                        still_signal::proto::signalservice::body_range::AssociatedValue::MentionAci(s) => {
-                            parse_service_id(Some(s.as_str()), None)
+        if let Some(text) = message.body.as_deref().filter(|b| !b.trim().is_empty()) {
+            let mut mentions = Vec::new();
+            let mut styles = Vec::new();
+            for r in &message.body_ranges {
+                let start = r.start.unwrap_or(0) as usize;
+                let length = r.length.unwrap_or(1) as usize;
+                let aci = match r.associated_value.as_ref() {
+                    Some(AssociatedValue::MentionAci(s)) => {
+                        parse_service_id(Some(s.as_str()), None)
+                    }
+                    Some(AssociatedValue::MentionAciBinary(b)) => {
+                        parse_service_id(None, Some(b.as_slice()))
+                    }
+                    Some(AssociatedValue::Style(style)) => {
+                        if let Some(style) = TextStyle::from_proto(*style) {
+                            styles.push(StyleAt {
+                                start,
+                                length,
+                                style,
+                            });
                         }
-                        still_signal::proto::signalservice::body_range::AssociatedValue::MentionAciBinary(b) => {
-                            parse_service_id(None, Some(b.as_slice()))
-                        }
-                        _ => None,
-                    }?;
-                    Some((r.start.unwrap_or(0) as usize, r.length.unwrap_or(1) as usize, aci))
-                })
-                .collect();
-            mentions.sort_by_key(|a| std::cmp::Reverse(a.0));
-
-            let mut utf16: Vec<u16> = text.encode_utf16().collect();
-            for (start, len, aci) in mentions {
-                let end = start.saturating_add(len);
-                if end > utf16.len() {
-                    continue;
-                }
-                let aci_str = aci.service_id_string();
-                let name = if aci_str == self.self_aci {
-                    labels.mention_you.clone()
-                } else {
-                    dao.name_of(&aci_str)?
-                        .unwrap_or_else(|| labels.mention_someone.clone())
+                        None
+                    }
+                    None => None,
                 };
-                let replacement: Vec<u16> = format!("@{name}").encode_utf16().collect();
-                utf16.splice(start..end, replacement);
+                if let Some(aci) = aci {
+                    let aci_str = aci.service_id_string();
+                    let name = if aci_str == self.self_aci {
+                        labels.mention_you.clone()
+                    } else {
+                        dao.name_of(&aci_str)?
+                            .unwrap_or_else(|| labels.mention_someone.clone())
+                    };
+                    mentions.push(MentionAt {
+                        start,
+                        length,
+                        name,
+                    });
+                }
             }
-            *text = String::from_utf16_lossy(&utf16);
+            let (body, spans) = formatting::render(text, &mentions, &styles);
+            return Ok((Some(body), spans));
         }
-
-        if let Some(title) = message
-            .preview
-            .first()
-            .and_then(|p| p.title.as_deref())
-            .filter(|t| !t.trim().is_empty())
-        {
-            let already = body.as_deref().is_some_and(|b| b.contains(title));
-            if !already {
-                let combined = format!("{}\n{title}", body.as_deref().unwrap_or(""));
-                body = Some(combined.trim().to_string());
-            }
-        }
-
-        if body.as_deref().is_some_and(|b| !b.trim().is_empty()) {
-            return Ok(body);
-        }
-
         let placeholder = if message.is_view_once == Some(true) {
-            Some(&labels.view_once_unsupported)
+            Some(&labels.view_once)
         } else if let Some(sticker) = message.sticker.as_ref() {
             if sticker.data.is_some() {
                 None
@@ -740,7 +787,7 @@ impl EnvelopeProcessor {
         } else {
             None
         };
-        Ok(placeholder.map(ToOwned::to_owned))
+        Ok((placeholder.map(ToOwned::to_owned), Vec::new()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -753,6 +800,7 @@ impl EnvelopeProcessor {
         now: i64,
         message: &DataMessage,
         body: Option<&str>,
+        styles: &[StyleSpan],
         unread_delta: i32,
         expire_started_at: Option<i64>,
     ) -> still_store::Result<Option<i64>> {
@@ -784,15 +832,15 @@ impl EnvelopeProcessor {
             None => (None, None, None),
         };
 
-        let pointers = if message.is_view_once != Some(true) {
-            let mut list = message.attachments.clone();
-            if let Some(st) = message.sticker.as_ref().and_then(|s| s.data.clone()) {
-                list.push(st);
-            }
-            list
-        } else {
-            Vec::new()
-        };
+        let view_once = message.is_view_once == Some(true);
+        let mut pointers = message.attachments.clone();
+        if !view_once && let Some(st) = message.sticker.as_ref().and_then(|s| s.data.clone()) {
+            pointers.push(st);
+        }
+        // One we sent can never be viewed here: its photo is not even fetched.
+        if view_once && sender_id.is_none() {
+            pointers.clear();
+        }
 
         let id = dao.insert_message(&MessageRow {
             id: 0,
@@ -833,6 +881,20 @@ impl EnvelopeProcessor {
         if let Some(mut poll) = poll_of(message) {
             poll.message_id = id;
             dao.insert_poll(&poll)?;
+        }
+        if !styles.is_empty() {
+            dao.set_body_styles(id, &style_rows(styles))?;
+        }
+        if let Some(preview) = link_preview_of(message, id) {
+            dao.set_link_preview(id, Some(&preview))?;
+        }
+        let contacts = shared_contacts_of(message, id);
+        if !contacts.is_empty() {
+            dao.insert_shared_contacts(id, &contacts)?;
+        }
+        if view_once {
+            // A view-once message sent from another of our devices cannot be viewed here.
+            dao.set_view_once(id, sender_id.is_none())?;
         }
 
         let snip = message_snippet(&labels, message, body);
@@ -977,9 +1039,92 @@ fn apply_timer(
     Ok(())
 }
 
+fn style_rows(spans: &[StyleSpan]) -> Vec<(u32, u32, i32)> {
+    spans
+        .iter()
+        .map(|s| (s.start, s.length, s.style as i32))
+        .collect()
+}
+
+/// The preview of the first link in a message, if it has one with a title or description.
+fn link_preview_of(message: &DataMessage, message_id: i64) -> Option<LinkPreviewRow> {
+    let p = message.preview.first()?;
+    let url = p.url.as_deref().filter(|u| !u.trim().is_empty())?;
+    let clean = |t: Option<&str>| {
+        t.map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(ToOwned::to_owned)
+    };
+    let title = clean(p.title.as_deref());
+    let description = clean(p.description.as_deref());
+    (title.is_some() || description.is_some()).then(|| LinkPreviewRow {
+        message_id,
+        url: url.to_owned(),
+        title,
+        description,
+    })
+}
+
+/// The contact cards in a message: a name for each, and its phone numbers.
+fn shared_contacts_of(message: &DataMessage, message_id: i64) -> Vec<SharedContactRow> {
+    message
+        .contact
+        .iter()
+        .filter_map(|c| {
+            let numbers: Vec<String> = c
+                .number
+                .iter()
+                .filter_map(|n| n.value.as_deref().map(str::trim))
+                .filter(|n| !n.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
+            let name = c
+                .name
+                .as_ref()
+                .and_then(|n| {
+                    let parts: Vec<&str> = [
+                        n.prefix.as_deref(),
+                        n.given_name.as_deref(),
+                        n.middle_name.as_deref(),
+                        n.family_name.as_deref(),
+                        n.suffix.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .map(str::trim)
+                    .filter(|p| !p.is_empty())
+                    .collect();
+                    (!parts.is_empty())
+                        .then(|| parts.join(" "))
+                        .or_else(|| n.nickname.clone().filter(|s| !s.trim().is_empty()))
+                })
+                .or_else(|| c.organization.clone().filter(|s| !s.trim().is_empty()))
+                .or_else(|| numbers.first().cloned())?;
+            Some(SharedContactRow {
+                message_id,
+                name,
+                numbers,
+            })
+        })
+        .collect()
+}
+
+/// Deletes what a view-once message showed, and marks it as opened.
+pub(crate) fn forget_view_once(dao: &ChatDao<'_>, message_id: i64) -> still_store::Result<()> {
+    for file in dao.attachments_of(message_id)? {
+        if let Some(path) = file.local_path.as_deref() {
+            let _ = std::fs::remove_file(path);
+        }
+        dao.delete_attachment(file.id)?;
+    }
+    dao.set_attachment_count(message_id, 0)?;
+    dao.set_view_once(message_id, true)
+}
+
 fn clean_up_orphans(dao: &ChatDao<'_>) -> still_store::Result<()> {
     dao.delete_orphan_reactions()?;
     dao.delete_orphan_polls()?;
+    dao.delete_orphan_extras()?;
     for path in dao.orphan_attachment_paths()? {
         let _ = std::fs::remove_file(path);
     }
@@ -1168,7 +1313,9 @@ fn make_snippet_count(labels: &Labels, body: Option<&str>, attachments: i32) -> 
 mod tests {
     use super::*;
     use rand::RngCore;
-    use still_signal::proto::signalservice::data_message;
+    use still_signal::proto::signalservice::{
+        AttachmentPointer, BodyRange, Preview, SyncMessage, body_range, data_message,
+    };
     use still_store::DB_KEY_LEN;
 
     struct TestSink;
@@ -1489,6 +1636,201 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        drop(store);
+        cleanup(&path);
+    }
+
+    fn processor(store: &StillStore) -> EnvelopeProcessor {
+        EnvelopeProcessor::new(
+            store.clone(),
+            SELF.into(),
+            Arc::new(TestSink),
+            Arc::default(),
+        )
+    }
+
+    fn style(start: u32, length: u32, style: TextStyle) -> BodyRange {
+        BodyRange {
+            start: Some(start),
+            length: Some(length),
+            associated_value: Some(body_range::AssociatedValue::Style(style as i32)),
+        }
+    }
+
+    #[test]
+    fn styles_previews_and_contacts_are_kept_beside_the_text() {
+        let (store, path) = temp_store("extras");
+        let proc = processor(&store);
+        let text = DataMessage {
+            timestamp: Some(1000),
+            body: Some("Read this: https://example.org".into()),
+            body_ranges: vec![
+                style(0, 4, TextStyle::Bold),
+                style(5, 4, TextStyle::Spoiler),
+            ],
+            preview: vec![Preview {
+                url: Some("https://example.org".into()),
+                title: Some("Example".into()),
+                description: Some("A page".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let new = proc.process(&received(text), ALICE, None).unwrap().unwrap();
+        let card = DataMessage {
+            timestamp: Some(1001),
+            contact: vec![data_message::Contact {
+                name: Some(data_message::contact::Name {
+                    given_name: Some("Ada".into()),
+                    family_name: Some("Lovelace".into()),
+                    ..Default::default()
+                }),
+                number: vec![data_message::contact::Phone {
+                    value: Some("+49 170 1234567".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        proc.process(&received(card), ALICE, None).unwrap().unwrap();
+
+        store
+            .with_conn(|c| {
+                let dao = ChatDao::new(c);
+                let message = dao.message(new.message_id)?.unwrap();
+                // The title stays out of the text now that the preview is kept apart.
+                assert_eq!(
+                    message.body.as_deref(),
+                    Some("Read this: https://example.org")
+                );
+                assert_eq!(
+                    dao.body_styles_for_thread(new.thread_id)?,
+                    vec![(new.message_id, 0, 4, 1), (new.message_id, 5, 4, 3)]
+                );
+                let previews = dao.link_previews_for_thread(new.thread_id)?;
+                assert_eq!(previews[0].title.as_deref(), Some("Example"));
+                assert_eq!(previews[0].description.as_deref(), Some("A page"));
+                let contacts = dao.shared_contacts_for_thread(new.thread_id)?;
+                assert_eq!(contacts[0].name, "Ada Lovelace");
+                assert_eq!(contacts[0].numbers, vec!["+49 170 1234567".to_string()]);
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_view_once_photo_is_kept_until_it_is_opened_on_another_device() {
+        let (store, path) = temp_store("view_once");
+        let proc = processor(&store);
+        let photo = DataMessage {
+            timestamp: Some(2000),
+            is_view_once: Some(true),
+            attachments: vec![AttachmentPointer {
+                content_type: Some("image/jpeg".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let new = proc
+            .process(&received(photo), ALICE, None)
+            .unwrap()
+            .unwrap();
+        let state = || {
+            store
+                .with_conn(|c| {
+                    let dao = ChatDao::new(c);
+                    Ok((
+                        dao.view_once(new.message_id)?,
+                        dao.attachments_of(new.message_id)?.len(),
+                    ))
+                })
+                .unwrap()
+        };
+        assert_eq!(state(), (Some(false), 1));
+
+        let opened = Content {
+            content: Some(content::Content::SyncMessage(SyncMessage {
+                content: Some(sync_message::Content::ViewOnceOpen(
+                    sync_message::ViewOnceOpen {
+                        sender_aci: Some(ALICE.into()),
+                        timestamp: Some(2000),
+                        ..Default::default()
+                    },
+                )),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        proc.process(&opened, SELF, None).unwrap();
+        assert_eq!(state(), (Some(true), 0));
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn receipts_note_who_got_and_read_a_message() {
+        let (store, path) = temp_store("receipts");
+        let proc = processor(&store);
+        let sent = Content {
+            content: Some(content::Content::SyncMessage(SyncMessage {
+                content: Some(sync_message::Content::Sent(sync_message::Sent {
+                    destination_service_id: Some(ALICE.into()),
+                    timestamp: Some(3000),
+                    message: Some(DataMessage {
+                        timestamp: Some(3000),
+                        body: Some("Hello".into()),
+                        ..Default::default()
+                    }),
+                    unidentified_status: vec![sync_message::sent::UnidentifiedDeliveryStatus {
+                        destination_service_id: Some(ALICE.into()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        proc.process(&sent, SELF, None).unwrap();
+        let receipt = |kind: receipt_message::Type| Content {
+            content: Some(content::Content::ReceiptMessage(ReceiptMessage {
+                r#type: Some(kind as i32),
+                timestamp: vec![3000],
+            })),
+            ..Default::default()
+        };
+        let receipts = || {
+            store
+                .with_conn(|c| {
+                    let dao = ChatDao::new(c);
+                    let message = dao.message_by(3000, None)?.unwrap();
+                    dao.receipts(message.id)
+                })
+                .unwrap()
+        };
+        assert_eq!(receipts().len(), 1);
+        assert_eq!(receipts()[0].delivered_at, None);
+
+        proc.process_with_timestamp(
+            &receipt(receipt_message::Type::Delivery),
+            ALICE,
+            None,
+            Some(3100),
+        )
+        .unwrap();
+        proc.process_with_timestamp(
+            &receipt(receipt_message::Type::Read),
+            ALICE,
+            None,
+            Some(3200),
+        )
+        .unwrap();
+        let r = &receipts()[0];
+        assert_eq!(r.delivered_at, Some(3100));
+        assert_eq!(r.read_at, Some(3200));
         drop(store);
         cleanup(&path);
     }
