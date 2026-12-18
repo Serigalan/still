@@ -246,4 +246,17 @@
     <string name="info_not_delivered">Noch nicht zugestellt</string>
     <string name="go_to_quoted">Zur beantworteten Nachricht</string>
     <string name="voice_speed">Tempo %1$s-fach. Tippen zum Ändern</string>
+    <string name="send_location">Standort senden</string>
+    <string name="location_searching">Standort wird gesucht…</string>
+    <string name="location_searching_hint">%1$d s. Unter freiem Himmel geht es schneller.</string>
+    <string name="location_found">Standort gefunden</string>
+    <string name="location_accuracy">Genau auf etwa %1$d m</string>
+    <string name="location_refining">Wird noch genauer…</string>
+    <string name="location_send_hint">Gesendet wird ein Link zum Ort auf OpenStreetMap.</string>
+    <string name="location_again">Erneut suchen</string>
+    <string name="location_off">Die Standortermittlung ist auf diesem Telefon ausgeschaltet.</string>
+    <string name="location_settings">Einstellungen öffnen</string>
+    <string name="location_denied">Still darf deinen Standort nicht verwenden.</string>
+    <string name="location_not_found">Kein Standort gefunden. Versuche es unter freiem Himmel noch einmal.</string>
+    <string name="show_on_map">Auf Karte zeigen</string>
 </resources>

@@ -2,6 +2,18 @@ package com.kongeskog.still
 
 import android.content.Intent
 import android.net.Uri
+import android.location.LocationListener
+import android.location.LocationManager
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
+import androidx.activity.compose.rememberLauncherForActivityResult
+import com.kongeskog.still.ui.GeoPoint
+import com.kongeskog.still.ui.LocationScreen
+import com.kongeskog.still.ui.LocationUi
+import com.kongeskog.still.ui.geoUri
+import com.kongeskog.still.ui.locationLink
 import android.provider.ContactsContract
 import kotlinx.coroutines.flow.first
 import com.kongeskog.still.ui.R as UiR
@@ -158,6 +170,9 @@ private val PICTURE_ENDINGS = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", "
 /** Larger HTML files are handed to another app rather than read into memory. */
 private const val MAX_HTML_BYTES = 4L * 1024 * 1024
 private const val PAGE_KEYS_MODE = "mode"
+/** How long to look for this phone's place, and a fix good enough to stop looking. */
+private const val LOCATION_SEARCH_MS = 120_000L
+private const val GOOD_FIX_METRES = 20f
 /** How fast voice notes play, kept on this phone only. */
 private const val VOICE_PREFS = "still_voice"
 private const val VOICE_SPEED = "speed"
@@ -188,6 +203,8 @@ private sealed interface Nav {
     /** A photo that can be viewed once; it is deleted when this screen closes. */
     data class ViewOnce(val path: String, val message: Long) : Nav
     data class Reactions(val message: Long) : Nav
+    /** Finding this phone's place to send it to a conversation. */
+    data class Location(val thread: Long) : Nav
     data class MessageInfo(val message: Long) : Nav
     /** A web page opened from a link in a message. */
     data class Web(val url: String) : Nav
@@ -782,6 +799,7 @@ class MainActivity : ComponentActivity() {
                     onPhoto = { pickPhoto(top.thread, onPicked = pop) },
                     onFile = { pickFile(top.thread, onPicked = pop) },
                     onPoll = if (thread?.isGroup == true) { { push(Nav.NewPoll(top.thread)) } } else null,
+                    onLocation = { push(Nav.Location(top.thread)) },
                 )
             }
             is Nav.NewPoll -> NewPollScreen(onBack = pop) { question, options, allowMultiple ->
@@ -803,6 +821,14 @@ class MainActivity : ComponentActivity() {
                 ReactionsScreen(reactions.map { ReactionUi(it.name, it.emoji) }, onBack = pop)
             }
             is Nav.MessageInfo -> MessageInfoPage(client, top.message, onBack = pop)
+            is Nav.Location -> LocationPage(
+                onBack = pop,
+                onSend = { point ->
+                    client.enqueueText(top.thread, "📍 " + locationLink(point))
+                    pop() // to the attach menu
+                    pop() // to the conversation
+                },
+            )
             is Nav.Web -> WebScreen(WebContent.Page(top.url), onBack = pop, onLink = { push(Nav.Web(it)) })
             is Nav.HtmlFile -> {
                 val attachment = top.file
@@ -1578,6 +1604,7 @@ class MainActivity : ComponentActivity() {
                 { withMicrophone { client.joinGroupCall(id) } }
             } else null,
             onOpenCallLink = onOpenCallLink,
+            onShowOnMap = { point -> showOnMap(point, onLink) },
             onContactMessage = { messageId, index ->
                 messages.firstOrNull { it.id == messageId }?.contacts?.getOrNull(index)?.contactId?.let(onChatWith)
             },
@@ -1738,6 +1765,97 @@ class MainActivity : ComponentActivity() {
         }
         val ui = MessageInfoUi(times, recipients)
         MessageInfoScreen(ui, onBack)
+    }
+
+    /** Opens a place in a map app on the phone; without one, the map on the web inside Still. */
+    private fun showOnMap(point: GeoPoint, onLink: (String) -> Unit) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(geoUri(point)))
+        runCatching { startActivity(intent) }.onFailure { onLink(locationLink(point)) }
+    }
+
+    /**
+     * Finds this phone's place. The first fix can be sent at once; better ones replace it as they
+     * come, until one is good to a few metres or two minutes have passed.
+     */
+    @Composable
+    private fun LocationPage(onBack: () -> Unit, onSend: (GeoPoint) -> Unit) {
+        var attempt by remember { mutableIntStateOf(0) }
+        var asked by remember { mutableStateOf(false) }
+        var state by remember { mutableStateOf<LocationUi>(LocationUi.Searching(0)) }
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { attempt++ }
+        LaunchedEffect(attempt) {
+            val allowed = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                .any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+            if (!allowed) {
+                if (asked) {
+                    state = LocationUi.Denied
+                    asked = false
+                } else {
+                    asked = true
+                    permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }
+                return@LaunchedEffect
+            }
+            val manager = getSystemService(LocationManager::class.java)
+            if (manager == null || !manager.isLocationEnabled) {
+                state = LocationUi.Off
+                return@LaunchedEffect
+            }
+            state = LocationUi.Searching(0)
+            var best: android.location.Location? = null
+            fun show(fix: android.location.Location, refining: Boolean) {
+                state = LocationUi.Found(
+                    GeoPoint(fix.latitude, fix.longitude),
+                    if (fix.hasAccuracy()) fix.accuracy.roundToInt() else null,
+                    refining,
+                )
+            }
+            withTimeoutOrNull(LOCATION_SEARCH_MS) {
+                val ticker = launch {
+                    var seconds = 0
+                    while (best == null) {
+                        delay(1000)
+                        seconds++
+                        if (best == null) state = LocationUi.Searching(seconds)
+                    }
+                }
+                try {
+                    locationFixes(manager).first { fix ->
+                        val previous = best
+                        // Only a clearly better fix redraws the screen.
+                        if (previous == null || (fix.hasAccuracy() && fix.accuracy < previous.accuracy * 0.8f)) {
+                            best = fix
+                            show(fix, refining = true)
+                        }
+                        fix.hasAccuracy() && fix.accuracy <= GOOD_FIX_METRES
+                    }
+                } finally {
+                    ticker.cancel()
+                }
+            }
+            state = best?.let { LocationUi.Found(GeoPoint(it.latitude, it.longitude), if (it.hasAccuracy()) it.accuracy.roundToInt() else null) }
+                ?: LocationUi.NotFound
+        }
+        LocationScreen(
+            state, onBack = onBack, onSend = onSend,
+            onRetry = { attempt++ },
+            onSettings = { runCatching { startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } },
+        )
+    }
+
+    /** Fixes from every location source the phone has turned on, as they come. */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun locationFixes(manager: LocationManager) = callbackFlow {
+        // A fix from the last two minutes is a good start.
+        manager.getProviders(true).mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+            .filter { android.os.SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 120_000_000_000L }
+            .minByOrNull { if (it.hasAccuracy()) it.accuracy else Float.MAX_VALUE }
+            ?.let { trySend(it) }
+        val listener = LocationListener { trySend(it) }
+        manager.getProviders(true).filter { it != LocationManager.PASSIVE_PROVIDER }.forEach { provider ->
+            runCatching { manager.requestLocationUpdates(provider, 1000L, 0f, listener, android.os.Looper.getMainLooper()) }
+        }
+        awaitClose { manager.removeUpdates(listener) }
     }
 
     /** Opens the phone book with a new contact filled in from a contact card. */

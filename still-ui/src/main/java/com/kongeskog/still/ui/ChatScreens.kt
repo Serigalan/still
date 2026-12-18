@@ -294,6 +294,8 @@ fun ConversationScreen(
     onContactSave: (Long, Int) -> Unit = { _, _ -> },
     /** "View photo" on a message that can be viewed once. */
     onViewOnce: (Long) -> Unit = {},
+    /** Opens a place a message links to in a map app; null shows no map button. */
+    onShowOnMap: ((GeoPoint) -> Unit)? = null,
     /** How fast voice notes play, and the button that changes it while one plays. */
     voiceSpeed: Float = 1f,
     onVoiceSpeed: () -> Unit = {},
@@ -421,6 +423,7 @@ fun ConversationScreen(
                                 onViewOnce = { onViewOnce(item.id) },
                                 voiceSpeed = voiceSpeed,
                                 onVoiceSpeed = onVoiceSpeed,
+                                onShowOnMap = onShowOnMap,
                             )
                         }
                     }
@@ -484,6 +487,7 @@ private fun Bubble(
     onViewOnce: () -> Unit = {},
     voiceSpeed: Float = 1f,
     onVoiceSpeed: () -> Unit = {},
+    onShowOnMap: ((GeoPoint) -> Unit)? = null,
 ) {
     val style = if (largeText) MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp, fontWeight = FontWeight.Normal)
     else MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp, letterSpacing = 0.2.sp)
@@ -586,6 +590,10 @@ private fun Bubble(
                 MessageText(item.body, item.marks, style, if (item.poll != null) FontWeight.Bold else null, onLink, key = item.id)
             }
             item.preview?.let { preview -> LinkPreviewBox(preview) { onLink(preview.url) } }
+            if (onShowOnMap != null) {
+                val place = remember(item.body) { findLocation(item.body) }
+                if (place != null) MapButton { onShowOnMap(place) }
+            }
             if (item.callLinkUrl != null && onOpenCallLink != null) {
                 Spacer(Modifier.height(10.dp))
                 Row(
@@ -1093,11 +1101,15 @@ fun ChatActionsScreen(
 
 /** What can be added to a conversation. */
 @Composable
-fun AttachScreen(onBack: () -> Unit, onPhoto: () -> Unit, onFile: () -> Unit, /** Null where polls are not offered. */ onPoll: (() -> Unit)?) {
+fun AttachScreen(
+    onBack: () -> Unit, onPhoto: () -> Unit, onFile: () -> Unit, /** Null where polls are not offered. */ onPoll: (() -> Unit)?,
+    onLocation: (() -> Unit)? = null,
+) {
     Screen(stringResource(R.string.attach), onBack) {
         NavRow(stringResource(R.string.choose_photo), onClick = onPhoto)
         NavRow(stringResource(R.string.choose_file), onClick = onFile)
         if (onPoll != null) NavRow(stringResource(R.string.create_poll), onClick = onPoll)
+        if (onLocation != null) NavRow(stringResource(R.string.send_location), onClick = onLocation)
     }
 }
 

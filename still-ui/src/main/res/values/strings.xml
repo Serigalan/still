@@ -246,4 +246,17 @@
     <string name="info_not_delivered">Not delivered yet</string>
     <string name="go_to_quoted">Go to the message replied to</string>
     <string name="voice_speed">Speed %1$s times. Tap to change</string>
+    <string name="send_location">Send location</string>
+    <string name="location_searching">Finding your location…</string>
+    <string name="location_searching_hint">%1$d s. It is quicker under the open sky.</string>
+    <string name="location_found">Location found</string>
+    <string name="location_accuracy">Accurate to about %1$d m</string>
+    <string name="location_refining">Getting more accurate…</string>
+    <string name="location_send_hint">A link to the place on OpenStreetMap is sent.</string>
+    <string name="location_again">Search again</string>
+    <string name="location_off">Location is turned off on this phone.</string>
+    <string name="location_settings">Open settings</string>
+    <string name="location_denied">Still may not use your location.</string>
+    <string name="location_not_found">No location found. Try again under the open sky.</string>
+    <string name="show_on_map">Show on map</string>
 </resources>
