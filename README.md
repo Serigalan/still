@@ -35,10 +35,12 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
 
 - One-to-one and group messages, with delivery and read ticks
 - Replies, reactions, mentions in groups, editing and deleting sent messages
+- Bold, italic, strikethrough, monospace and spoiler text; link previews, contact cards and
+  view-once photos
 - Disappearing messages, including changing the timer
 - Photos, files and voice notes, both ways
 - Polls: create them in groups, vote, see who voted for what, end your own
-- Voice calls, one to one (no video, no group calls)
+- Voice calls, one to one and in groups, and call links (no video)
 - Groups: create, rename, add and remove members, leave
 - Notifications, typing indicators, read receipts
 - Mute, pin, archive, mark unread, block, safety numbers, search; a long press on a
@@ -50,7 +52,7 @@ It looks and behaves like Mudita's own Messages app: white screen, no animation,
 
 ## What it does not do
 
-- Video calls, group calls, stories, payments
+- Video calls, stories, payments
 - Older media in transferred history (a photo Signal no longer offers shows as the word "Photo")
 - Edit your profile name or photo
 - Keep Signal's encrypted cloud copy of your contacts and settings up to date. Only pins,
