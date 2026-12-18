@@ -1048,6 +1048,12 @@ class MainActivity : ComponentActivity() {
         val mentionable by produceState(emptyList<String>(), id, current.isGroup, latestId) {
             value = if (current.isGroup) client.mentionNames(id) else emptyList()
         }
+        // Voice notes on this phone are measured once, since their length does not come with them.
+        val voiceNotes = messages.flatMap { m -> m.attachments.filter { it.kind == AttachmentKind.Voice && it.path != null } }
+        LaunchedEffect(voiceNotes.map { it.id }) {
+            voiceNotes.forEach { note -> player.measure(lifecycleScope, note.id, note.path!!, client::readAttachmentBytes) }
+        }
+        val voiceLengths = voiceNotes.map { player.lengths[it.id] }
         val label = when {
             id in typing -> getString(R.string.app_typing)
             current.expireTimer > 0 -> getString(R.string.signal_timer, duration(current.expireTimer))
@@ -1056,7 +1062,7 @@ class MainActivity : ComponentActivity() {
         ConversationScreen(
             title = current.title,
             label = label,
-            messages = remember(messages, current.isGroup) {
+            messages = remember(messages, current.isGroup, voiceLengths) {
                 val burstWindowMs = 3 * 60_000L
                 fun sameBurst(a: com.kongeskog.still.bridge.ChatMessage, b: com.kongeskog.still.bridge.ChatMessage): Boolean {
                     if (a.isEvent || b.isEvent) return false
@@ -1099,7 +1105,7 @@ class MainActivity : ComponentActivity() {
                             val waiting = if (it.path == null) getString(R.string.tap_to_load) else ""
                             when (it.kind) {
                                 AttachmentKind.Photo -> AttachmentItem(it.id, AttachmentType.Photo, it.path, getString(com.kongeskog.still.ui.R.string.photo) + waiting)
-                                AttachmentKind.Voice -> AttachmentItem(it.id, AttachmentType.Voice, it.path, getString(com.kongeskog.still.ui.R.string.voice_note) + waiting)
+                                AttachmentKind.Voice -> AttachmentItem(it.id, AttachmentType.Voice, it.path, getString(com.kongeskog.still.ui.R.string.voice_note) + waiting, player.lengths[it.id])
                                 AttachmentKind.File -> AttachmentItem(it.id, AttachmentType.File, it.path, it.name)
                             }
                         },
@@ -1119,6 +1125,7 @@ class MainActivity : ComponentActivity() {
             onCancelEdit = onEditDone,
             onLoadEarlier = if (messages.size >= limit) { { limit += PAGE } } else null,
             playing = player.playing.value,
+            playedSeconds = player.position.intValue,
             onAttachment = { attachmentId ->
                 val file = messages.firstNotNullOfOrNull { m -> m.attachments.firstOrNull { it.id == attachmentId } }
                 val path = file?.path

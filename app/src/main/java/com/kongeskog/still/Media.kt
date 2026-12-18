@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.media.MediaDataSource
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
@@ -12,12 +13,17 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.MimeTypeMap
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -261,12 +267,97 @@ class VoiceRecorder(private val context: Context) {
     }
 }
 
-/** Plays one voice note at a time, decrypting `.stla` off the main thread into a zeroizing [MediaDataSource]. */
+/** Serves decrypted bytes to the media framework, and zeroes them once it lets go of them. */
+private class ZeroingSource(private val bytes: ByteArray) : MediaDataSource() {
+    private val lock = Any()
+    private var closed = false
+
+    override fun getSize(): Long = bytes.size.toLong()
+
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (position < 0) return -1
+        if (size <= 0) return 0
+        synchronized(lock) {
+            if (closed || position >= bytes.size) return -1
+            val count = minOf(size, (bytes.size - position).toInt())
+            System.arraycopy(bytes, position.toInt(), buffer, offset, count)
+            return count
+        }
+    }
+
+    override fun close() {
+        synchronized(lock) {
+            if (!closed) {
+                closed = true
+                bytes.fill(0)
+            }
+        }
+    }
+}
+
+/**
+ * Plays one voice note at a time, decrypting `.stla` off the main thread into a zeroizing
+ * [MediaDataSource]. Also knows how long voice notes are, since Signal does not send it along.
+ */
 class VoicePlayer {
     private var player: MediaPlayer? = null
     private var pendingJob: Job? = null
+    private var tickJob: Job? = null
     /** The attachment that is playing, or null. */
     val playing = mutableStateOf<Long?>(null)
+    /** How far the playing voice note has got, in whole seconds. */
+    val position = mutableIntStateOf(0)
+    /** The length of each voice note measured so far, in seconds, by attachment. */
+    val lengths = mutableStateMapOf<Long, Int>()
+    private val measuring = HashSet<Long>()
+    /** One voice note is decrypted at a time for measuring, so a long chat does not fill memory. */
+    private val measureLock = Mutex()
+
+    /** Finds out how long a voice note on this phone is, once; [lengths] gets the answer. */
+    fun measure(scope: CoroutineScope, id: Long, path: String, readBytes: (String) -> ByteArray?) {
+        if (id in lengths || !measuring.add(id)) return
+        scope.launch {
+            val seconds = measureLock.withLock { withContext(Dispatchers.IO) { lengthOf(path, readBytes) } }
+            if (seconds != null) lengths[id] = seconds
+        }
+    }
+
+    private fun lengthOf(path: String, readBytes: (String) -> ByteArray?): Int? {
+        val bytes = if (path.endsWith(".stla")) readBytes(path) ?: return null else null
+        val millis = try {
+            fromMetadata(bytes, path) ?: fromPlayer(bytes, path)
+        } finally {
+            bytes?.fill(0)
+        }
+        return millis?.takeIf { it > 0 }?.let { ((it + 500) / 1000).toInt().coerceAtLeast(1) }
+    }
+
+    /** The length the file states. A copy of the bytes is used, since closing a source zeroes them. */
+    private fun fromMetadata(bytes: ByteArray?, path: String): Long? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (bytes != null) retriever.setDataSource(ZeroingSource(bytes.copyOf())) else retriever.setDataSource(path)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 }
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { retriever.release() } catch (_: Exception) { }
+        }
+    }
+
+    /** Some recordings, such as bare AAC, state no length: the player estimates it instead. */
+    private fun fromPlayer(bytes: ByteArray?, path: String): Long? {
+        val mp = MediaPlayer()
+        return try {
+            if (bytes != null) mp.setDataSource(ZeroingSource(bytes.copyOf())) else mp.setDataSource(path)
+            mp.prepare()
+            mp.duration.toLong().takeIf { it > 0 }
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { mp.release() } catch (_: Exception) { }
+        }
+    }
 
     fun toggle(scope: CoroutineScope, id: Long, path: String, readBytes: (String) -> ByteArray?) {
         val wasPlaying = playing.value == id
@@ -292,29 +383,7 @@ class VoicePlayer {
             var dataSourceAttached = false
             try {
                 if (bytes != null) {
-                    val lock = Any()
-                    var closed = false
-                    mp.setDataSource(object : MediaDataSource() {
-                        override fun getSize(): Long = bytes.size.toLong()
-                        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                            if (position < 0) return -1
-                            if (size <= 0) return 0
-                            synchronized(lock) {
-                                if (closed || position >= bytes.size) return -1
-                                val count = minOf(size, (bytes.size - position).toInt())
-                                System.arraycopy(bytes, position.toInt(), buffer, offset, count)
-                                return count
-                            }
-                        }
-                        override fun close() {
-                            synchronized(lock) {
-                                if (!closed) {
-                                    closed = true
-                                    bytes.fill(0)
-                                }
-                            }
-                        }
-                    })
+                    mp.setDataSource(ZeroingSource(bytes))
                     dataSourceAttached = true
                 } else {
                     mp.setDataSource(path)
@@ -326,7 +395,15 @@ class VoicePlayer {
                     stop()
                     return@launch
                 }
+                if (id !in lengths && mp.duration > 0) lengths[id] = ((mp.duration + 500) / 1000).coerceAtLeast(1)
                 mp.start()
+                // Whole seconds only, so the screen redraws once a second at most.
+                tickJob = scope.launch {
+                    while (player === mp) {
+                        position.intValue = try { mp.currentPosition / 1000 } catch (_: IllegalStateException) { break }
+                        delay(250)
+                    }
+                }
             } catch (_: Exception) {
                 if (!dataSourceAttached) bytes?.fill(0)
                 stop()
@@ -337,9 +414,12 @@ class VoicePlayer {
     fun stop() {
         pendingJob?.cancel()
         pendingJob = null
+        tickJob?.cancel()
+        tickJob = null
         val mp = player
         player = null
         playing.value = null
+        position.intValue = 0
         try { mp?.release() } catch (_: Exception) { }
     }
 }

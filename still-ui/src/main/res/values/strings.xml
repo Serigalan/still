@@ -112,6 +112,8 @@
     <string name="up_to_date">Up to date</string>
     <string name="update_due">Update due</string>
     <string name="voice_note">Voice note</string>
+    <string name="voice_note_length">Voice note, %1$s long</string>
+    <string name="voice_note_at">Voice note, at %1$s of %2$s</string>
     <string name="working">Working…</string>
     <string name="scan_link_code">Scan link code</string>
     <string name="scan_hint">Point the camera at the code Signal Desktop shows.</string>

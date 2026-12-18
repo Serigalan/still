@@ -212,8 +212,8 @@ data class PollUi(val options: List<PollOptionUi>, val allowMultiple: Boolean, v
 
 enum class AttachmentType { Photo, Voice, File }
 
-/** A file on a message. [path] is null until it is on this phone. */
-data class AttachmentItem(val id: Long, val type: AttachmentType, val path: String?, val label: String)
+/** A file on a message. [path] is null until it is on this phone. [seconds] is a voice note's length, once known. */
+data class AttachmentItem(val id: Long, val type: AttachmentType, val path: String?, val label: String, val seconds: Int? = null)
 
 /** The voice note being recorded: its length so far, such as "0:05". */
 data class RecordingUi(val elapsed: String)
@@ -242,6 +242,8 @@ fun ConversationScreen(
     onTyping: (Boolean) -> Unit,
     /** The voice note that is playing, if any. */
     playing: Long? = null,
+    /** How far the playing voice note has got, in seconds. */
+    playedSeconds: Int = 0,
     onAttachment: (Long) -> Unit = {},
     onAttach: () -> Unit = {},
     /** A tap on an option of a poll: the message and the option's position. */
@@ -314,7 +316,9 @@ fun ConversationScreen(
                             item.groupedWithPrev -> 4.dp
                             else -> 16.dp
                         }
-                        Bubble(item, showSenders, largeText, playing, topGap, onMessage, onRetry, onAttachment, onVote, onPollVotes, onLink, dismissKeyboard)
+                        // Only the bubble that plays is handed the position, so the others stay as they are each second.
+                        val played = if (playing != null && item.attachments.any { it.id == playing }) playedSeconds else 0
+                        Bubble(item, showSenders, largeText, playing, played, topGap, onMessage, onRetry, onAttachment, onVote, onPollVotes, onLink, dismissKeyboard)
                     }
                     if (onLoadEarlier != null) {
                         item(key = "earlier") {
@@ -366,7 +370,7 @@ fun ConversationScreen(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Bubble(
-    item: BubbleItem, showSender: Boolean, largeText: Boolean, playing: Long?,
+    item: BubbleItem, showSender: Boolean, largeText: Boolean, playing: Long?, played: Int,
     topGap: androidx.compose.ui.unit.Dp,
     onMessage: (Long) -> Unit, onRetry: (Long) -> Unit, onAttachment: (Long) -> Unit, onVote: (Long, Int) -> Unit, onPollVotes: (Long) -> Unit,
     onLink: (String) -> Unit, onDismissKeyboard: () -> Unit,
@@ -431,6 +435,8 @@ private fun Bubble(
             item.attachments.forEach { file ->
                 if (file.type == AttachmentType.Photo && file.path != null) {
                     BubbleImage(file.path, onClick = { onAttachment(file.id) }, onLongClick = openMessage)
+                } else if (file.type == AttachmentType.Voice && file.seconds != null) {
+                    VoiceNote(file, playing == file.id, played, onClick = { onAttachment(file.id) }, onLongClick = openMessage)
                 } else {
                     Row(
                         Modifier
@@ -494,6 +500,50 @@ private fun Bubble(
         }
     }
 }
+
+/**
+ * A voice note with its length. While it plays, it shows "played/length" with a bar below that
+ * fills from the left; both move once a second, which the e-ink screen keeps up with.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VoiceNote(file: AttachmentItem, playing: Boolean, played: Int, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val length = file.seconds ?: 0
+    val at = played.coerceIn(0, length)
+    val spoken = if (playing) stringResource(R.string.voice_note_at, clock(at), clock(length)) else stringResource(R.string.voice_note_length, clock(length))
+    Row(
+        Modifier
+            .heightIn(min = 48.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .semantics(mergeDescendants = true) { contentDescription = spoken },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(if (playing) Icons.Stop else Icons.Play, null, Modifier.size(28.dp))
+        // Only the bar needs a set width; at rest the name and its length take what they need.
+        Column(Modifier.padding(start = 8.dp).then(if (playing) Modifier.width(VOICE_BAR_WIDTH) else Modifier)) {
+            if (playing) {
+                // While it plays: "0:50/2:05", and a bar below that fills from the left.
+                TextMMD("${clock(at)}/${clock(length)}", Modifier.align(Alignment.End), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(6.dp).border(1.dp, Color.Black)) {
+                    if (at > 0 && length > 0) Box(Modifier.fillMaxHeight().fillMaxWidth(at.toFloat() / length).background(Color.Black))
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextMMD(file.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // The length in a frame, so it reads as a figure of its own beside the name.
+                    Box(Modifier.padding(start = 8.dp).border(1.dp, Color.Black, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+                        TextMMD(clock(length), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val VOICE_BAR_WIDTH = 190.dp
+
+/** Minutes and seconds, such as "1:05". */
+private fun clock(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
 
 /** The options of a poll with their votes; a tap votes, another takes it back. Below them, who voted. */
 @OptIn(ExperimentalFoundationApi::class)

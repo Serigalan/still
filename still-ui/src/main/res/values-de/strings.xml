@@ -112,6 +112,8 @@
     <string name="up_to_date">Aktuell</string>
     <string name="update_due">Update fällig</string>
     <string name="voice_note">Sprachnachricht</string>
+    <string name="voice_note_length">Sprachnachricht, %1$s lang</string>
+    <string name="voice_note_at">Sprachnachricht, bei %1$s von %2$s</string>
     <string name="working">Arbeitet…</string>
     <string name="scan_link_code">Kopplungscode scannen</string>
     <string name="scan_hint">Richte die Kamera auf den Code, den Signal Desktop zeigt.</string>
