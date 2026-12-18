@@ -161,7 +161,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 [[package]]
 name = "attest"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "asn1",
  "bitflags",
@@ -835,7 +835,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2009,7 +2009,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 [[package]]
 name = "libsignal-account-keys"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "aes",
  "argon2",
@@ -2037,7 +2037,7 @@ dependencies = [
 [[package]]
 name = "libsignal-core"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "curve25519-dalek",
  "derive_more",
@@ -2056,7 +2056,7 @@ dependencies = [
 [[package]]
 name = "libsignal-debug"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "cfg-if",
 ]
@@ -2064,7 +2064,7 @@ dependencies = [
 [[package]]
 name = "libsignal-keytrans"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "curve25519-dalek",
  "displaydoc",
@@ -2081,7 +2081,7 @@ dependencies = [
 [[package]]
 name = "libsignal-message-backup"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "aes",
  "arrayvec",
@@ -2130,7 +2130,7 @@ dependencies = [
 [[package]]
 name = "libsignal-message-backup-macros"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2141,7 +2141,7 @@ dependencies = [
 [[package]]
 name = "libsignal-net"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "assert_matches",
  "async-trait",
@@ -2203,7 +2203,7 @@ dependencies = [
 [[package]]
 name = "libsignal-net-chat"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "aes-gcm",
  "assert_matches",
@@ -2259,7 +2259,7 @@ dependencies = [
 [[package]]
 name = "libsignal-net-grpc"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "const-str",
  "derive-where",
@@ -2275,7 +2275,7 @@ dependencies = [
 [[package]]
 name = "libsignal-net-infra"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "assert_matches",
  "async-trait",
@@ -2326,7 +2326,7 @@ dependencies = [
 [[package]]
 name = "libsignal-protocol"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "aes",
  "aes-gcm-siv",
@@ -2365,7 +2365,7 @@ dependencies = [
 [[package]]
 name = "libsignal-svrb"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "aes-gcm-siv",
  "curve25519-dalek",
@@ -2666,7 +2666,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 [[package]]
 name = "poksho"
 version = "0.7.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "curve25519-dalek",
  "hmac",
@@ -3313,9 +3313,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -3406,7 +3406,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "signal-crypto"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "aes",
  "cbc",
@@ -4112,7 +4112,7 @@ dependencies = [
 [[package]]
 name = "usernames"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "curve25519-dalek",
  "displaydoc",
@@ -4617,7 +4617,7 @@ dependencies = [
 [[package]]
 name = "zkcredential"
 version = "0.1.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "cfg-if",
  "curve25519-dalek",
@@ -4635,7 +4635,7 @@ dependencies = [
 [[package]]
 name = "zkgroup"
 version = "0.9.0"
-source = "git+https://github.com/signalapp/libsignal?tag=v0.109.1#10415b1cce9e96880e6c0161d0380ec133790efc"
+source = "git+https://github.com/signalapp/libsignal?tag=v0.109.3#ed4fb2a9f2d5b531db2bc16ecf047533aad185f1"
 dependencies = [
  "aes",
  "aes-gcm-siv",
