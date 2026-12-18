@@ -125,6 +125,8 @@ pub struct FfiSettings {
     pub preview: i32,
     pub enter_sends: bool,
     pub large_text: bool,
+    pub group_notifications: bool,
+    pub call_notifications: bool,
 }
 
 /// Translations of [`Labels`]; templates contain one `{}`.
@@ -645,6 +647,8 @@ impl StillCore {
             preview: s.preview,
             enter_sends: s.enter_sends,
             large_text: s.large_text,
+            group_notifications: s.group_notifications,
+            call_notifications: s.call_notifications,
         })
     }
 
@@ -657,6 +661,8 @@ impl StillCore {
                 preview: settings.preview,
                 enter_sends: settings.enter_sends,
                 large_text: settings.large_text,
+                group_notifications: settings.group_notifications,
+                call_notifications: settings.call_notifications,
             })
             .map_err(to_ffi_err)
     }

@@ -169,4 +169,6 @@
     <string name="page_keys_in_use">During a call and while a voice note plays, the keys always set the volume.</string>
     <string name="accessibility_settings">Accessibility</string>
     <string name="page_keys_because_of">Because of %1$s?</string>
+    <string name="group_notifications">Groups</string>
+    <string name="call_notifications">Calls</string>
 </resources>

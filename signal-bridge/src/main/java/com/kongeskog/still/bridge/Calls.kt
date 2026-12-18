@@ -70,6 +70,7 @@ internal class Calls(
     private val core: StillCore,
     private val selfAci: String,
     private val selfDeviceId: Int,
+    private val settings: () -> Settings,
     private val onState: (CallState) -> Unit,
 ) : CallManager.Observer {
 
@@ -105,6 +106,9 @@ internal class Calls(
         )
         .setOnAudioFocusChangeListener { }
         .build()
+
+    /** A call that came in while calls are off, left to ring out without a sound. */
+    private var unanswered: Peer? = null
 
     private var audioMonitoring = false
     private var lastRouteSetAt = 0L
@@ -568,6 +572,13 @@ internal class Calls(
         executor.execute {
             when (event) {
                 CallManager.CallEvent.LOCAL_RINGING -> {
+                    if (!settings().callNotifications) {
+                        // Calls are off: no ringing and no call screen. The call is left to ring out,
+                        // so the caller's other devices and our own still ring; see onCallEnded.
+                        Log.i(TAG, "Calls are off; leaving the call unanswered")
+                        unanswered = current
+                        return@execute
+                    }
                     update { CallState(CallPhase.Incoming, current.threadId, current.name) }
                     startRinging()
                     Notifier.incomingCall(context, current.threadId, current.name)
@@ -602,6 +613,12 @@ internal class Calls(
         Log.i(TAG, "Call ended: ${reason.name}")
         executor.execute {
             if (remote is Peer && peer != null && remote !== peer && remote.callId != peer?.callId) return@execute
+            val quiet = unanswered
+            unanswered = null
+            // Given up by the caller or by time: missed. Taken or declined on another device: not.
+            if (quiet != null && quiet === remote && reason in MISSED && settings().notifications) {
+                Notifier.missedCall(context, quiet.threadId, quiet.name)
+            }
             ended()
         }
     }
@@ -734,3 +751,6 @@ internal class Calls(
         val ACTIVE_AUDIO_PHASES = setOf(CallPhase.Calling, CallPhase.Ringing, CallPhase.Connecting, CallPhase.Active)
     }
 }
+
+/** How a call we never answered ends when nobody took it anywhere. */
+private val MISSED = setOf(CallManager.CallEndReason.REMOTE_HANGUP, CallManager.CallEndReason.TIMEOUT)

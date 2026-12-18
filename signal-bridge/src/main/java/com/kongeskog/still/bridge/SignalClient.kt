@@ -88,6 +88,10 @@ data class Settings(
     val preview: Preview = Preview.NameAndMessage,
     val enterSends: Boolean = false,
     val largeText: Boolean = false,
+    /** Messages in groups notify; chats with one person follow [notifications]. */
+    val groupNotifications: Boolean = true,
+    /** Incoming calls ring. Off, a call goes unanswered and is only reported as missed. */
+    val callNotifications: Boolean = true,
 )
 
 enum class Preview { NameAndMessage, NameOnly, Nothing }
@@ -390,7 +394,7 @@ class SignalClient private constructor(private val context: Context) {
             synchronized(this@SignalClient) {
                 if (calls == null || callsIdentity != idKey || forceReloadCalls) {
                     oldCalls = calls
-                    calls = Calls(context, c, info.aci, info.deviceId) { _call.value = it }
+                    calls = Calls(context, c, info.aci, info.deviceId, { _settings.value }) { _call.value = it }
                     callsIdentity = idKey
                 }
             }
@@ -849,6 +853,8 @@ class SignalClient private constructor(private val context: Context) {
         preview = Preview.entries[preview.coerceIn(0, Preview.entries.lastIndex)],
         enterSends = enterSends,
         largeText = largeText,
+        groupNotifications = groupNotifications,
+        callNotifications = callNotifications,
     )
 
     private fun Settings.toFfi() = FfiSettings(
@@ -858,6 +864,8 @@ class SignalClient private constructor(private val context: Context) {
         preview = preview.ordinal,
         enterSends = enterSends,
         largeText = largeText,
+        groupNotifications = groupNotifications,
+        callNotifications = callNotifications,
     )
 
     companion object {

@@ -292,6 +292,8 @@ data class SettingsUi(
     val pageKeys: PageKeysMode = PageKeysMode.DownForward,
     /** Apps that take key presses before any app does, which can keep the volume keys from Still. */
     val keyCatchers: List<String> = emptyList(),
+    val groupNotifications: Boolean = true,
+    val callNotifications: Boolean = true,
 )
 
 interface SettingsActions {
@@ -305,6 +307,8 @@ interface SettingsActions {
     fun enterSends(on: Boolean)
     fun largeText(on: Boolean)
     fun pageKeys(mode: PageKeysMode)
+    fun groupNotifications(on: Boolean)
+    fun callNotifications(on: Boolean)
     /** Opens the phone's accessibility settings, where such apps are turned off. */
     fun accessibilitySettings()
     fun checks()
@@ -398,6 +402,8 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                 }
                 SettingsPage.Notifications -> {
                     SwitchRow(stringResource(R.string.notifications), state.notifications, actions::notifications)
+                    SwitchRow(stringResource(R.string.group_notifications), state.groupNotifications, actions::groupNotifications)
+                    SwitchRow(stringResource(R.string.call_notifications), state.callNotifications, actions::callNotifications)
                     NavRow(stringResource(R.string.call_ringtone), state.ringtoneLabel) { onOpen(SettingsPage.Ringtone) }
                     listOf(stringResource(R.string.name_and_message), stringResource(R.string.name_only), stringResource(R.string.no_name_or_message)).forEachIndexed { i, text ->
                         ChoiceRow(text, state.preview == i) { actions.preview(i) }

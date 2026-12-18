@@ -169,4 +169,6 @@
     <string name="page_keys_in_use">Während eines Anrufs und beim Abspielen einer Sprachnachricht stellen die Tasten immer die Lautstärke ein.</string>
     <string name="accessibility_settings">Bedienungshilfen</string>
     <string name="page_keys_because_of">Wegen %1$s?</string>
+    <string name="group_notifications">Gruppen</string>
+    <string name="call_notifications">Anrufe</string>
 </resources>

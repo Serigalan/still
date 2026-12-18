@@ -54,6 +54,8 @@ const SETTING_NOTIFICATIONS: &str = "setting.notifications";
 const SETTING_PREVIEW: &str = "setting.preview";
 const SETTING_ENTER_SENDS: &str = "setting.enter_sends";
 const SETTING_LARGE_TEXT: &str = "setting.large_text";
+const SETTING_GROUP_NOTIFICATIONS: &str = "setting.group_notifications";
+const SETTING_CALL_NOTIFICATIONS: &str = "setting.call_notifications";
 
 fn now_millis() -> i64 {
     SystemTime::now()
@@ -80,6 +82,10 @@ pub struct AppSettings {
     pub preview: i32,
     pub enter_sends: bool,
     pub large_text: bool,
+    /// Whether messages in groups notify; chats with one person follow [`Self::notifications`].
+    pub group_notifications: bool,
+    /// Whether incoming calls ring. Off, a call goes unanswered and is only reported as missed.
+    pub call_notifications: bool,
 }
 
 impl Default for AppSettings {
@@ -91,8 +97,15 @@ impl Default for AppSettings {
             preview: 0,
             enter_sends: false,
             large_text: false,
+            group_notifications: true,
+            call_notifications: true,
         }
     }
+}
+
+/// Whether a new message in a conversation is announced with a notification.
+fn notifies(settings: &AppSettings, muted: bool, is_group: bool) -> bool {
+    settings.notifications && !muted && (!is_group || settings.group_notifications)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -737,6 +750,22 @@ impl StillEngine {
             acct.put_str(
                 SETTING_LARGE_TEXT,
                 if next.large_text { "true" } else { "false" },
+            )?;
+            acct.put_str(
+                SETTING_GROUP_NOTIFICATIONS,
+                if next.group_notifications {
+                    "true"
+                } else {
+                    "false"
+                },
+            )?;
+            acct.put_str(
+                SETTING_CALL_NOTIFICATIONS,
+                if next.call_notifications {
+                    "true"
+                } else {
+                    "false"
+                },
             )?;
             Ok(())
         })?;
@@ -2093,7 +2122,7 @@ impl EventSink for EngineBridgeSink {
                 let Some(t) = dao.thread(msg.thread_id)? else {
                     return Ok(None);
                 };
-                if t.muted {
+                if !notifies(&settings, t.muted, t.group_id.is_some()) {
                     return Ok(None);
                 }
                 let sender = dao
@@ -2385,6 +2414,10 @@ fn read_settings(store: &StillStore) -> Result<AppSettings> {
             let preview = acct.get_i64(SETTING_PREVIEW)?.unwrap_or(0).clamp(0, 2) as i32;
             let enter_sends = acct.get_string(SETTING_ENTER_SENDS)?.as_deref() == Some("true");
             let large_text = acct.get_string(SETTING_LARGE_TEXT)?.as_deref() == Some("true");
+            let group_notifications =
+                acct.get_string(SETTING_GROUP_NOTIFICATIONS)?.as_deref() != Some("false");
+            let call_notifications =
+                acct.get_string(SETTING_CALL_NOTIFICATIONS)?.as_deref() != Some("false");
             Ok(AppSettings {
                 read_receipts: rr,
                 typing_indicators: typing,
@@ -2392,6 +2425,8 @@ fn read_settings(store: &StillStore) -> Result<AppSettings> {
                 preview,
                 enter_sends,
                 large_text,
+                group_notifications,
+                call_notifications,
             })
         })
         .map_err(Into::into)
@@ -2503,6 +2538,18 @@ fn migrate_legacy_attachments(store: &StillStore, attachments_dir: &Path) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn group_switch_quiets_only_groups() {
+        let mut settings = AppSettings::default();
+        assert!(notifies(&settings, false, true));
+        settings.group_notifications = false;
+        assert!(!notifies(&settings, false, true));
+        assert!(notifies(&settings, false, false));
+        assert!(!notifies(&settings, true, false));
+        settings.notifications = false;
+        assert!(!notifies(&settings, false, false));
+    }
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2674,6 +2721,8 @@ mod tests {
         let mut settings = engine.settings().unwrap();
         settings.large_text = true;
         settings.preview = 2;
+        settings.group_notifications = false;
+        settings.call_notifications = false;
         engine.update_settings(settings.clone()).unwrap();
         assert_eq!(engine.settings().unwrap(), settings);
 

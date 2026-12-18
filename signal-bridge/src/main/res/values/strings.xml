@@ -55,4 +55,6 @@
     <string name="not_connected">Not connected</string>
     <string name="signed_out">Signed out by Signal. Link again.</string>
     <string name="signal_version_unsupported">Signal no longer accepts this version. Still must be updated.</string>
+    <string name="channel_missed_calls">Missed calls</string>
+    <string name="missed_call">Missed call</string>
 </resources>

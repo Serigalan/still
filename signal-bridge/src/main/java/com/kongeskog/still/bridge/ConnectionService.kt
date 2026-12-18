@@ -272,6 +272,27 @@ internal object Notifier {
         return builder.build()
     }
 
+    private const val MISSED_CALL_CHANNEL = "missed_calls"
+    private const val MISSED_CALL_TAG = "missed_call"
+
+    /** A call that rang out while calls are off: told quietly, opening the conversation. */
+    fun missedCall(context: Context, threadId: Long, name: String) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(MISSED_CALL_CHANNEL, context.getString(R.string.channel_missed_calls), NotificationManager.IMPORTANCE_LOW),
+        )
+        val notification = Notification.Builder(context, MISSED_CALL_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_still)
+            .setContentTitle(name.ifBlank { "Signal" })
+            .setContentText(context.getString(R.string.missed_call))
+            .setCategory(Notification.CATEGORY_MISSED_CALL)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setContentIntent(open(context, threadId))
+            .build()
+        manager.notify(MISSED_CALL_TAG, threadId.toInt(), notification)
+    }
+
     fun cancelCall(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(CALL_ID)
 
     fun cancel(context: Context, threadId: Long) =

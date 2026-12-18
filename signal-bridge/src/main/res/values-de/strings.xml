@@ -55,4 +55,6 @@
     <string name="not_connected">Nicht verbunden</string>
     <string name="signed_out">Von Signal abgemeldet. Bitte erneut koppeln.</string>
     <string name="signal_version_unsupported">Signal akzeptiert diese Version nicht mehr. Still muss aktualisiert werden.</string>
+    <string name="channel_missed_calls">Verpasste Anrufe</string>
+    <string name="missed_call">Verpasster Anruf</string>
 </resources>

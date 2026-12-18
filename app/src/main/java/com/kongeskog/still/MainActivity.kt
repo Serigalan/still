@@ -1320,6 +1320,8 @@ class MainActivity : ComponentActivity() {
             }
             override fun enterSends(on: Boolean) = client.update { it.copy(enterSends = on) }
             override fun largeText(on: Boolean) = client.update { it.copy(largeText = on) }
+            override fun groupNotifications(on: Boolean) = client.update { it.copy(groupNotifications = on) }
+            override fun callNotifications(on: Boolean) = client.update { it.copy(callNotifications = on) }
             override fun pageKeys(mode: PageKeysMode) = setPageKeys(mode)
             override fun accessibilitySettings() {
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -1354,6 +1356,7 @@ class MainActivity : ComponentActivity() {
                 version = versionName,
                 readReceipts = settings.readReceipts, typingIndicators = settings.typingIndicators,
                 notifications = settings.notifications, preview = settings.preview.ordinal,
+                groupNotifications = settings.groupNotifications, callNotifications = settings.callNotifications,
                 ringtoneLabel = when (ringtoneSel.mode) {
                     CallRingtones.MODE_SILENT -> getString(com.kongeskog.still.ui.R.string.silent)
                     CallRingtones.MODE_SYSTEM -> ringtoneSel.label ?: getString(com.kongeskog.still.ui.R.string.system_default)

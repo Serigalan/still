@@ -75,6 +75,8 @@ class DemoActivity : ComponentActivity() {
             override fun largeText(on: Boolean) = Unit
             override fun pageKeys(mode: com.kongeskog.still.ui.PageKeysMode) = Unit
             override fun accessibilitySettings() = Unit
+            override fun groupNotifications(on: Boolean) = Unit
+            override fun callNotifications(on: Boolean) = Unit
             override fun checks() = Unit
             override fun transferHistory() = Unit
             override fun makeMain() = Unit
