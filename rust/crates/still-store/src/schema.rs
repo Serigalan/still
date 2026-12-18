@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use crate::{Result, StoreError};
 
-/// Schema version matching Room `StillDatabase` v12.
+/// Current schema version: Room's v12. Tables added since need no new version.
 pub const SCHEMA_VERSION: i32 = 12;
 
 /// Room's v12 schema identity hash (kept intact so migrated Room DBs remain compatible).
@@ -190,8 +190,8 @@ CREATE TABLE IF NOT EXISTS room_master_table (
 );
 "#;
 
-/// Tables added after v12: polls, conversations marked unread, and pins, archived and unread
-/// marks changed here that the account does not know yet. Creating them needs no version
+/// Tables added after v12: polls, conversations marked unread, pins, archived and unread
+/// marks changed here that the account does not know yet, and call links. Creating them needs no version
 /// change, so an older Still can still open the database.
 const CREATE_ADDED_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS `pending_pin` (
@@ -232,6 +232,16 @@ CREATE TABLE IF NOT EXISTS `poll_vote` (
     `positions` TEXT NOT NULL,
     PRIMARY KEY(`messageId`, `voterId`)
 );
+
+CREATE TABLE IF NOT EXISTS `call_link` (
+    `roomId` TEXT NOT NULL PRIMARY KEY,
+    `rootKey` BLOB NOT NULL,
+    `adminPasskey` BLOB,
+    `name` TEXT NOT NULL DEFAULT '',
+    `requireApproval` INTEGER NOT NULL DEFAULT 1,
+    `revoked` INTEGER NOT NULL DEFAULT 0,
+    `createdAt` INTEGER NOT NULL
+);
 "#;
 
 /// All 17 application tables present in Still Room schema v12.
@@ -255,8 +265,10 @@ pub const V12_TABLES: &[&str] = &[
     "send_log",
 ];
 
-/// Initializes a brand-new database at v12 or validates an existing v12 database.
+/// Initializes a brand-new database at v12 or validates an existing one, then adds the tables
+/// that came later ([`CREATE_ADDED_SQL`]).
 ///
+/// The version stays 12 so that an older Still can still open the database.
 /// Refuses to silently touch an unrecognized older (1..11) or newer (>12) schema version
 /// so an unmigrated production database can never be corrupted.
 pub fn ensure_schema(conn: &Connection) -> Result<()> {
@@ -270,21 +282,7 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
             )?;
             conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         }
-        SCHEMA_VERSION => {
-            // Ensure all expected tables exist (handles migrated v12 Room DBs cleanly).
-            for table in V12_TABLES {
-                let exists: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                    [table],
-                    |r| r.get(0),
-                )?;
-                if exists == 0 {
-                    return Err(StoreError::Schema(format!(
-                        "schema v{SCHEMA_VERSION} database is missing table `{table}`"
-                    )));
-                }
-            }
-        }
+        SCHEMA_VERSION => verify_tables_exist(conn, SCHEMA_VERSION, V12_TABLES)?,
         other => {
             return Err(StoreError::Schema(format!(
                 "unsupported database schema version {other} (expected 0 or {SCHEMA_VERSION})"
@@ -292,5 +290,33 @@ pub fn ensure_schema(conn: &Connection) -> Result<()> {
         }
     }
     conn.execute_batch(CREATE_ADDED_SQL)?;
+    Ok(())
+}
+
+fn verify_tables_exist(conn: &Connection, version: i32, tables: &[&str]) -> Result<()> {
+    for table in tables {
+        let exists: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [table],
+            |r| r.get(0),
+        )?;
+        if exists == 0 {
+            return Err(StoreError::Schema(format!(
+                "schema v{version} database is missing table `{table}`"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Initializes a legacy Room v12 schema (for migration testing only).
+#[cfg(test)]
+pub(crate) fn init_legacy_v12_schema_for_test(conn: &Connection) -> Result<()> {
+    conn.execute_batch(CREATE_V12_SQL)?;
+    conn.execute(
+        "INSERT OR REPLACE INTO room_master_table (id, identity_hash) VALUES (42, ?1)",
+        [ROOM_V12_IDENTITY_HASH],
+    )?;
+    conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
     Ok(())
 }

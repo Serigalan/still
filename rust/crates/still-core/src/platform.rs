@@ -133,6 +133,8 @@ pub trait EventSink: Send + Sync {
     /// Another device changed the account's Storage Service (a pin, an archived chat, a contact).
     fn on_storage_changed(&self) {}
     fn on_messages_filed(&self) {}
+    fn on_group_call_update(&self, _thread_id: i64, _era_id: Option<String>) {}
+    fn on_storage_manifest_changed(&self) {}
 }
 
 /// No-op [`EventSink`] for headless tests or callers that only pull state.

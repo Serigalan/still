@@ -6,7 +6,6 @@
 //! - Profile name fetch & decryption (using contact `ProfileKey`s, 30-day refresh cadence)
 //! - Groups v2 state fetch & decryption (daily ZK credentials, title, members, timer, `canEdit`)
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,19 +14,27 @@ use libsignal_core::{Aci, Pni};
 use libsignal_net::chat::ChatConnection;
 use prost::Message as _;
 use still_signal::SignalError;
+use still_signal::calling::{
+    build_call_link_auth_presentation, call_link_room_id_b64, derive_call_link_public_params,
+    derive_call_link_room_id, fetch_create_call_link_credential,
+    present_create_call_link_credential,
+};
 use still_signal::cdn::{CdnRemoteId, decrypt_attachment, download_cdn_object};
 use still_signal::cipher::{parse_aci, parse_pni};
 use still_signal::directory::{
-    DecryptedGroupState, GroupCandidate, StorageKey, build_add_members_actions,
-    build_groups_v2_auth_header, build_modify_timer_actions, build_modify_title_actions,
-    build_new_group, build_remove_members_actions, fetch_group_auth_credentials, fetch_group_state,
-    fetch_profile_credential, fetch_profile_name, fetch_storage_auth, fetch_storage_manifest,
-    group_id_b64_from_master_key, parse_device_contacts_stream, patch_group, put_new_group,
-    read_storage_records, today_redemption_seconds,
+    DailyAuthCredentials, DecryptedGroupState, GroupCandidate, StorageKey, WriteStorageOutcome,
+    build_add_members_actions, build_call_link_write_operation, build_groups_v2_auth_header,
+    build_modify_timer_actions, build_modify_title_actions, build_new_group,
+    build_remove_members_actions, fetch_daily_auth_credentials, fetch_external_group_credential,
+    fetch_group_state, fetch_profile_credential, fetch_profile_name, fetch_storage_auth,
+    fetch_storage_manifest, group_id_b64_from_master_key, parse_device_contacts_stream,
+    patch_group, put_new_group, read_storage_records, read_storage_records_with_keys,
+    today_redemption_seconds, write_storage_items,
 };
 use still_signal::proto::groups as gp;
 use still_signal::proto::signalservice::{
-    AttachmentPointer, StorageRecord, account_record, attachment_pointer, storage_record,
+    AttachmentPointer, CallLinkRecord, StorageRecord, account_record, attachment_pointer,
+    storage_record,
 };
 use still_signal::storage_pins::{
     FlagChange, FlagTarget, PinChange, PinOutcome, PinTarget, SignalStorage, change_storage,
@@ -35,9 +42,9 @@ use still_signal::storage_pins::{
 use still_signal::transport::SignalTransport;
 use still_store::StillStore;
 use still_store::account::{AccountDao, keys};
+use still_store::call_links::CallLinkDao;
 use still_store::chats::{ChatDao, Flag, RecipientRow, ThreadRow};
 use tokio::sync::Mutex;
-use zkgroup::auth::AuthCredentialWithPniResponse;
 use zkgroup::groups::{GroupMasterKey, GroupSecretParams};
 
 use crate::sender::SendQueue;
@@ -53,6 +60,7 @@ const PINS_RETRY_AFTER_MS: i64 = 5 * 60 * 1000;
 const TYPE_CONTACT: i32 = 1;
 const TYPE_GROUP_V2: i32 = 3;
 const TYPE_ACCOUNT: i32 = 4;
+const TYPE_CALL_LINK: i32 = 7;
 
 fn now_millis() -> i64 {
     SystemTime::now()
@@ -72,7 +80,7 @@ pub struct Directory {
     pins_retry_at_ms: AtomicI64,
     refresh_in_flight: AtomicBool,
     refresh_pending: AtomicBool,
-    credentials: Mutex<Option<HashMap<u64, AuthCredentialWithPniResponse>>>,
+    credentials: Mutex<Option<DailyAuthCredentials>>,
 }
 
 impl Directory {
@@ -157,6 +165,13 @@ impl Directory {
         read
     }
 
+    /// Reads Signal's Storage Service now, however recent the last check was (when opening call
+    /// links, or when another device announced a change).
+    pub async fn refresh_storage_force(&self, auth_ws: &ChatConnection) -> Result<()> {
+        self.note_storage_changed();
+        self.refresh_storage_if_due(auth_ws).await
+    }
+
     async fn read_storage(&self, auth_ws: &ChatConnection, now: i64) -> Result<()> {
         let (master_key, stored_version) = self.store.with_conn(|conn| {
             let acct = AccountDao::new(conn);
@@ -185,7 +200,12 @@ impl Directory {
         let raw_keys: Vec<Vec<u8>> = manifest
             .identifiers
             .iter()
-            .filter(|id| matches!(id.r#type, TYPE_CONTACT | TYPE_GROUP_V2 | TYPE_ACCOUNT))
+            .filter(|id| {
+                matches!(
+                    id.r#type,
+                    TYPE_CONTACT | TYPE_GROUP_V2 | TYPE_ACCOUNT | TYPE_CALL_LINK
+                )
+            })
             .map(|id| id.raw.clone())
             .collect();
 
@@ -209,7 +229,8 @@ impl Directory {
     }
 
     /// Writes pins and archived or unread marks changed on this device to the account and tells
-    /// the other devices. This is all that Still ever writes to the Storage Service.
+    /// the other devices. Apart from call links, this is all that Still writes to the Storage
+    /// Service.
     async fn send_pending_changes(
         &self,
         send_queue: &SendQueue,
@@ -260,6 +281,106 @@ impl Directory {
             Ok(())
         })?;
         Ok(())
+    }
+
+    /// Writes or updates a single `CallLinkRecord` (type 7) in Signal's Storage Service using a
+    /// delta `WriteOperation` that copies every other manifest identifier verbatim untouched.
+    /// Retries up to 3 times on HTTP 409 Conflict.
+    pub async fn push_call_link_to_storage(
+        &self,
+        auth_ws: &ChatConnection,
+        root_key: Vec<u8>,
+        admin_passkey: Option<Vec<u8>>,
+        deleted_at_timestamp_ms: u64,
+    ) -> Result<()> {
+        let target_room_id = derive_call_link_room_id(&root_key)?;
+        let (master_key, device_id) = self.store.with_conn(|conn| {
+            let acct = AccountDao::new(conn);
+            Ok((acct.master_key()?, acct.device_id()?))
+        })?;
+        let Some(master_key) = master_key else {
+            log::warn!("No master key; skipping CallLink storage service write");
+            return Ok(());
+        };
+
+        let storage_key = StorageKey::from_master_key(*master_key);
+        let auth = fetch_storage_auth(auth_ws).await?;
+
+        for attempt in 0..3 {
+            let Some(manifest) =
+                fetch_storage_manifest(&self.transport, &auth, &storage_key).await?
+            else {
+                // Never fabricate a brand-new manifest without AccountRecord.
+                log::info!("No remote storage manifest yet; skipping CallLink storage write");
+                return Ok(());
+            };
+
+            let record_ikm =
+                (!manifest.record_ikm.is_empty()).then_some(manifest.record_ikm.as_slice());
+            let call_link_keys: Vec<Vec<u8>> = manifest
+                .identifiers
+                .iter()
+                .filter(|id| id.r#type == TYPE_CALL_LINK)
+                .map(|id| id.raw.clone())
+                .collect();
+
+            let mut existing_raw_key: Option<Vec<u8>> = None;
+            if !call_link_keys.is_empty() {
+                let existing_items = read_storage_records_with_keys(
+                    &self.transport,
+                    &auth,
+                    &storage_key,
+                    record_ikm,
+                    call_link_keys,
+                )
+                .await?;
+                for (raw_key, rec) in existing_items {
+                    if let Some(storage_record::Record::CallLink(cl)) = rec.record
+                        && derive_call_link_room_id(&cl.root_key).ok() == Some(target_room_id)
+                    {
+                        existing_raw_key = Some(raw_key);
+                        break;
+                    }
+                }
+            }
+
+            let record = CallLinkRecord {
+                root_key: root_key.clone(),
+                admin_passkey: if deleted_at_timestamp_ms > 0 {
+                    Vec::new()
+                } else {
+                    admin_passkey.clone().unwrap_or_default()
+                },
+                deleted_at_timestamp_ms,
+            };
+
+            let (op, next_version) = build_call_link_write_operation(
+                &manifest,
+                device_id,
+                &storage_key,
+                existing_raw_key.as_deref(),
+                record,
+            )?;
+
+            match write_storage_items(&self.transport, &auth, &op).await? {
+                WriteStorageOutcome::Ok => {
+                    log::info!("Wrote CallLinkRecord to storage service (v{next_version})");
+                    if !note_own_write(&self.store, manifest.version, next_version)? {
+                        // Another device wrote since our last read; read what it changed.
+                        self.note_storage_changed();
+                        self.refresh_pending.store(true, Ordering::Release);
+                    }
+                    return Ok(());
+                }
+                WriteStorageOutcome::Conflict => {
+                    log::info!(
+                        "Storage service write conflict (attempt {}); retrying",
+                        attempt + 1
+                    );
+                }
+            }
+        }
+        Err(SignalError::Transport("storage service write conflicted 3 times".into()).into())
     }
 
     /// Fetches profile display names for recipients whose profile key is known and stale (>30d).
@@ -757,6 +878,87 @@ impl Directory {
         Ok((aci, pni, salt_b, pk))
     }
 
+    /// Fetches a Groups v2 external membership credential token (`GET /v2/groups/token`)
+    /// for RingRTC `GroupCall.setMembershipProof` and `CallManager.peekGroupCall`.
+    pub async fn group_membership_proof(
+        &self,
+        auth_ws: &ChatConnection,
+        thread_id: i64,
+    ) -> Result<Vec<u8>> {
+        let (self_aci, self_pni, auth_salt, _) = self.self_group_creds()?;
+        let master_key: [u8; 32] = self
+            .store
+            .with_conn(|conn| ChatDao::new(conn).thread(thread_id))?
+            .and_then(|t| t.group_master_key)
+            .and_then(|b| b.try_into().ok())
+            .ok_or(SignalError::Config("group thread missing master key"))?;
+        let params = GroupSecretParams::derive_from_master_key(GroupMasterKey::new(master_key));
+        let auth = self
+            .group_authorization(
+                auth_ws,
+                self_aci,
+                self_pni,
+                auth_salt.as_deref().map(Vec::as_slice),
+                &params,
+            )
+            .await?;
+        Ok(fetch_external_group_credential(&self.transport, &auth).await?)
+    }
+
+    /// Builds a serialized `CallLinkAuthCredentialPresentation` for reading, peeking, updating,
+    /// or joining a Signal Call Link.
+    pub async fn call_link_auth_presentation(
+        &self,
+        auth_ws: &ChatConnection,
+        root_key: &[u8],
+    ) -> Result<Vec<u8>> {
+        let aci_str = self.store.with_conn(|conn| AccountDao::new(conn).aci())?;
+        let self_aci = parse_aci(aci_str.as_deref(), None)
+            .ok_or(SignalError::Config("account missing ACI"))?;
+        let today = today_redemption_seconds();
+        let cred = {
+            let mut guard = self.credentials.lock().await;
+            let cached = guard
+                .as_ref()
+                .and_then(|daily| daily.call_link.get(&today).cloned());
+            match cached {
+                Some(c) => c,
+                None => {
+                    let fresh = fetch_daily_auth_credentials(auth_ws, today).await?;
+                    let c = fresh
+                        .call_link
+                        .get(&today)
+                        .cloned()
+                        .ok_or(SignalError::Crypto(
+                            "missing call link credential for today",
+                        ))?;
+                    *guard = Some(fresh);
+                    c
+                }
+            }
+        };
+        Ok(build_call_link_auth_presentation(
+            self_aci, today, root_key, &cred,
+        )?)
+    }
+
+    /// Requests a `CreateCallLinkCredential` from Signal and builds `(presentation_bytes, public_params_bytes)`
+    /// for RingRTC `CallManager.createCallLink`.
+    pub async fn create_call_link_auth(
+        &self,
+        auth_ws: &ChatConnection,
+        room_id: &[u8],
+        root_key: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>)> {
+        let aci_str = self.store.with_conn(|conn| AccountDao::new(conn).aci())?;
+        let self_aci = parse_aci(aci_str.as_deref(), None)
+            .ok_or(SignalError::Config("account missing ACI"))?;
+        let cred = fetch_create_call_link_credential(auth_ws, room_id, self_aci).await?;
+        let presentation = present_create_call_link_credential(&cred, room_id, root_key, self_aci)?;
+        let public_params = derive_call_link_public_params(root_key);
+        Ok((presentation, public_params))
+    }
+
     async fn group_authorization(
         &self,
         auth_ws: &ChatConnection,
@@ -768,12 +970,15 @@ impl Directory {
         let today = today_redemption_seconds();
         let cred = {
             let mut guard = self.credentials.lock().await;
-            let cached = guard.as_ref().and_then(|map| map.get(&today).cloned());
+            let cached = guard
+                .as_ref()
+                .and_then(|daily| daily.group.get(&today).cloned());
             match cached {
                 Some(c) => c,
                 None => {
-                    let fresh = fetch_group_auth_credentials(auth_ws, today).await?;
+                    let fresh = fetch_daily_auth_credentials(auth_ws, today).await?;
                     let c = fresh
+                        .group
                         .get(&today)
                         .cloned()
                         .ok_or(SignalError::Crypto("missing group credential for today"))?;
@@ -970,6 +1175,25 @@ pub fn apply_storage_records(
                         })?;
                     }
                     groups += 1;
+                }
+                Some(storage_record::Record::CallLink(cl)) => {
+                    let revoked = cl.deleted_at_timestamp_ms > 0;
+                    // Signal invariant: ignore corrupted records with both adminPasskey and deletion timestamp.
+                    if revoked && !cl.admin_passkey.is_empty() {
+                        continue;
+                    }
+                    let Ok(room_id) = call_link_room_id_b64(&cl.root_key) else {
+                        continue;
+                    };
+                    let admin =
+                        (!cl.admin_passkey.is_empty()).then_some(cl.admin_passkey.as_slice());
+                    CallLinkDao::new(conn).upsert_from_sync(
+                        &room_id,
+                        &cl.root_key,
+                        admin,
+                        revoked,
+                        now_millis(),
+                    )?;
                 }
                 _ => {}
             }
