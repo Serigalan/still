@@ -8,6 +8,7 @@ pub mod cipher;
 pub mod directory;
 pub mod env;
 pub mod keys;
+pub mod lookup;
 pub mod messages;
 pub mod proto;
 pub mod provisioning;

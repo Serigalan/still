@@ -2,6 +2,10 @@ package com.kongeskog.still
 
 import android.content.Intent
 import android.net.Uri
+import com.kongeskog.still.bridge.FindResult
+import com.kongeskog.still.ui.looksLikeUsername
+import com.kongeskog.still.ui.FindUi
+import com.kongeskog.still.ui.FindScreen
 import com.kongeskog.still.ui.ForwardTargetsScreen
 import com.kongeskog.still.ui.ForwardTargetUi
 import com.kongeskog.still.ui.ForwardPickScreen
@@ -207,6 +211,8 @@ private sealed interface Nav {
     /** A photo that can be viewed once; it is deleted when this screen closes. */
     data class ViewOnce(val path: String, val message: Long) : Nav
     data class Reactions(val message: Long) : Nav
+    /** Looking someone up on Signal by phone number or username, starting from what was typed. */
+    data class Find(val text: String) : Nav
     /** Picking messages of a conversation to forward, starting from one. */
     data class ForwardPick(val thread: Long, val message: Long) : Nav
     /** Picking the conversations to forward [messages] to. */
@@ -881,6 +887,26 @@ class MainActivity : ComponentActivity() {
                 onInfo = { push(Nav.MessageInfo(top.message)) },
                 onForward = { pop(); push(Nav.ForwardPick(top.thread, top.message)) },
             )
+            is Nav.Find -> {
+                var state by remember(top) { mutableStateOf(FindUi.Idle) }
+                FindScreen(top.text, state, onBack = pop) { text ->
+                    state = FindUi.Busy
+                    scope.launch {
+                        val username = looksLikeUsername(text)
+                        state = when (val found = if (username) client.findByUsername(text) else client.findByNumber(text)) {
+                            is FindResult.Found -> {
+                                stack.clear()
+                                stack.addAll(listOf(Nav.Threads, Nav.Chat(found.threadId)))
+                                FindUi.Idle
+                            }
+                            FindResult.NotFound -> if (username) FindUi.UsernameNotFound else FindUi.NumberNotFound
+                            FindResult.Invalid -> FindUi.Invalid
+                            FindResult.Offline -> FindUi.Offline
+                            FindResult.Failed -> FindUi.Failed
+                        }
+                    }
+                }
+            }
             is Nav.ForwardPick -> {
                 val messages = lastMessages[top.thread].orEmpty().filter(::canForward)
                 ForwardPickScreen(
@@ -989,6 +1015,7 @@ class MainActivity : ComponentActivity() {
                     onBack = pop,
                     onNewGroup = { pop(); push(Nav.NewGroup) },
                     onCallLinks = { pop(); push(Nav.CallLinks) },
+                    onFind = { text -> push(Nav.Find(text)) },
                     onOpen = { id ->
                         scope.launch {
                             val thread = runCatching { client.threadWith(id) }.getOrNull() ?: return@launch

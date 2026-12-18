@@ -260,7 +260,8 @@ struct Extras {
 }
 
 impl Extras {
-    fn load(dao: &ChatDao<'_>, thread_id: i64) -> still_store::Result<Self> {
+    /// [`own`] is this account's number, whose country code a contact card's national numbers take.
+    fn load(dao: &ChatDao<'_>, own: Option<&str>, thread_id: i64) -> still_store::Result<Self> {
         let mut extras = Self::default();
         for (id, start, length, style) in dao.body_styles_for_thread(thread_id)? {
             if let Some(style) = TextStyle::from_proto(style) {
@@ -284,7 +285,9 @@ impl Extras {
         for c in dao.shared_contacts_for_thread(thread_id)? {
             let mut contact_id = None;
             for number in &c.numbers {
-                contact_id = dao.recipient_id_by_e164(&normalize_e164(number))?;
+                let e164 = crate::numbers::normalize(number, own)
+                    .unwrap_or_else(|| normalize_e164(number));
+                contact_id = dao.recipient_id_by_e164(&e164)?;
                 if contact_id.is_some() {
                     break;
                 }
@@ -326,6 +329,21 @@ fn normalize_e164(number: &str) -> String {
     } else {
         format!("+{digits}")
     }
+}
+
+/// What looking someone up by number or username found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FindOutcome {
+    /// The conversation with them, made if needed.
+    Found(i64),
+    /// No Signal account has it, or its owner does not let others find them by it.
+    NotFound,
+    /// Not a phone number, or not a username Signal allows.
+    Invalid,
+    /// No connection to Signal.
+    Offline,
+    /// Signal could not be asked, or asked too often.
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -954,6 +972,97 @@ impl StillEngine {
             .collect())
     }
 
+    /// Finds the Signal account with a phone number as typed, through Signal's contact discovery,
+    /// and opens a conversation with it. A number Still already knows is not looked up again.
+    pub fn find_by_number(&self, input: &str) -> Result<FindOutcome> {
+        let own = self.store.with_conn(|c| AccountDao::new(c).number())?;
+        let Some(e164) = crate::numbers::normalize(input, own.as_deref()) else {
+            return Ok(FindOutcome::Invalid);
+        };
+        let known = self.store.with_conn(|c| {
+            let dao = ChatDao::new(c);
+            Ok(match dao.recipient_id_by_e164(&e164)? {
+                Some(id) => dao.recipient(id)?.filter(|r| r.aci.is_some()).map(|r| r.id),
+                None => None,
+            })
+        })?;
+        if let Some(id) = known {
+            return Ok(FindOutcome::Found(self.thread_with(id)?));
+        }
+        let Ok(number) = e164.parse::<libsignal_core::E164>() else {
+            return Ok(FindOutcome::Invalid);
+        };
+        let Some(sess) = self.running_session() else {
+            return Ok(FindOutcome::Offline);
+        };
+        let transport = Arc::clone(&self.transport);
+        let answer = self.runtime.block_on(async move {
+            let auth_ws = sess.receive_loop.active_connection().await?;
+            let lookup = async {
+                let auth = still_signal::lookup::fetch_directory_auth(&auth_ws).await?;
+                transport.lookup_e164(&auth, number).await
+            };
+            Some(lookup.await)
+        });
+        let aci = match answer {
+            None => return Ok(FindOutcome::Offline),
+            Some(Err(e)) => {
+                log::warn!("Number lookup failed: {e}");
+                return Ok(FindOutcome::Failed);
+            }
+            Some(Ok(found)) => match found.and_then(|(aci, _)| aci) {
+                Some(aci) => aci.service_id_string(),
+                None => return Ok(FindOutcome::NotFound),
+            },
+        };
+        let id = self.store.transaction(|c| {
+            crate::directory::upsert_recipient(&ChatDao::new(c), &aci, Some(&e164))
+        })?;
+        Ok(FindOutcome::Found(self.thread_with(id)?))
+    }
+
+    /// Finds the Signal account with a username such as "ada.42" and opens a conversation with
+    /// it. Only the username's hash is sent, on a connection that does not name this account.
+    pub fn find_by_username(&self, input: &str) -> Result<FindOutcome> {
+        let username = input.trim().trim_start_matches('@').to_owned();
+        if still_signal::lookup::username_hash(&username).is_none() {
+            return Ok(FindOutcome::Invalid);
+        }
+        let Some(sess) = self.running_session() else {
+            return Ok(FindOutcome::Offline);
+        };
+        let transport = Arc::clone(&self.transport);
+        let name = username.clone();
+        let answer = self.runtime.block_on(async move {
+            let unauth = get_or_connect_unauth(&transport, &sess.unauth_ws).await?;
+            Some(still_signal::lookup::lookup_username(&unauth, &name).await)
+        });
+        use still_signal::lookup::UsernameLookup;
+        let aci = match answer {
+            None => return Ok(FindOutcome::Offline),
+            Some(Err(e)) => {
+                log::warn!("Username lookup failed: {e}");
+                return Ok(FindOutcome::Failed);
+            }
+            Some(Ok(UsernameLookup::Invalid)) => return Ok(FindOutcome::Invalid),
+            Some(Ok(UsernameLookup::NotFound)) => return Ok(FindOutcome::NotFound),
+            Some(Ok(UsernameLookup::Found(aci))) => aci.service_id_string(),
+        };
+        let id = self.store.transaction(|c| {
+            let dao = ChatDao::new(c);
+            let id = crate::directory::upsert_recipient(&dao, &aci, None)?;
+            // Until their profile is known, the conversation is named by the username.
+            if let Some(r) = dao.recipient(id)?
+                && r.name.is_none()
+                && r.profile_name.is_none()
+            {
+                dao.set_recipient_name(id, Some(&username))?;
+            }
+            Ok(id)
+        })?;
+        Ok(FindOutcome::Found(self.thread_with(id)?))
+    }
+
     pub fn thread_with(&self, contact_id: i64) -> Result<i64> {
         let tid = self.processor_or_adhoc()?.thread_with(contact_id)?;
         self.events.on_data_changed();
@@ -1002,7 +1111,8 @@ impl StillEngine {
             let rows = dao.messages(thread_id, limit.max(1) as i64)?;
             let files = dao.attachments_for_thread(thread_id)?;
             let polls = dao.polls_for_thread(thread_id)?;
-            let extras = Extras::load(&dao, thread_id)?;
+            let own = AccountDao::new(conn).number()?;
+            let extras = Extras::load(&dao, own.as_deref(), thread_id)?;
             Ok((aci, rows, files, polls, extras))
         })?;
         let mut polls: std::collections::HashMap<i64, ChatPoll> =
@@ -1183,7 +1293,8 @@ impl StillEngine {
                 unread: row.unread,
                 quote_id: None,
             };
-            Extras::load(&dao, row.thread_id)?.fill(&mut message, &labels);
+            let own = AccountDao::new(conn).number()?;
+            Extras::load(&dao, own.as_deref(), row.thread_id)?.fill(&mut message, &labels);
             Ok(Some(message))
         })?;
         Ok(lookup)

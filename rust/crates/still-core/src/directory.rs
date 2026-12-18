@@ -1322,7 +1322,11 @@ pub fn apply_group_state(
     Ok(())
 }
 
-fn upsert_recipient(dao: &ChatDao<'_>, aci: &str, e164: Option<&str>) -> still_store::Result<i64> {
+pub(crate) fn upsert_recipient(
+    dao: &ChatDao<'_>,
+    aci: &str,
+    e164: Option<&str>,
+) -> still_store::Result<i64> {
     if let Some(existing) = dao.recipient_by_aci(aci)? {
         if let Some(num) = e164
             && existing.e164.as_deref() != Some(num)

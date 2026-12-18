@@ -47,6 +47,8 @@ fun ContactsScreen(
     onNewGroup: (() -> Unit)? = null,
     /** Set where creating or joining Signal Call Links is offered. */
     onCallLinks: (() -> Unit)? = null,
+    /** Set where someone can be looked up on Signal by number or username; given what was typed. */
+    onFind: ((String) -> Unit)? = null,
     onOpen: (Long) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -62,6 +64,12 @@ fun ContactsScreen(
         LazyColumn(Modifier.fillMaxSize(), state = pageList) {
             if (onNewGroup != null && query.isBlank()) item(key = "group") { NavRow(stringResource(R.string.new_group), onClick = onNewGroup) }
             if (onCallLinks != null && query.isBlank()) item(key = "call_links") { NavRow(stringResource(R.string.call_links), onClick = onCallLinks) }
+            if (onFind != null) {
+                item(key = "find") {
+                    if (query.isBlank()) NavRow(stringResource(R.string.find_row), onClick = { onFind("") })
+                    else NavRow(stringResource(R.string.find_query, query.trim()), onClick = { onFind(query.trim()) })
+                }
+            }
             items(shown.size, key = { shown[it].id }) { i ->
                 val contact = shown[i]
                 ListRow(contact.name, contact.number, onClick = { onOpen(contact.id) })

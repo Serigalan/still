@@ -372,6 +372,72 @@ impl SignalTransport {
         Ok(svr_conn.into_labeled_connection().0)
     }
 
+    /// Asks Signal's contact discovery enclave which account, if any, has the phone number
+    /// [`e164`]. Only the number is sent, inside an attested connection. Returns the account's
+    /// ACI and PNI as far as they are known.
+    pub async fn lookup_e164(
+        &self,
+        auth: &SvrAuth,
+        e164: libsignal_core::E164,
+    ) -> Result<Option<(Option<Aci>, Option<libsignal_core::Pni>)>> {
+        let endpoint = &self.env.cdsi;
+        let rx = self.network_change_tx.subscribe();
+        let resources = ConnectionResources {
+            connect_state: &self.connect,
+            dns_resolver: &self.dns_resolver,
+            network_change_event: &rx,
+            confirmation_header_name: endpoint
+                .domain_config
+                .connect
+                .confirmation_header_name
+                .map(HeaderName::from_static),
+        };
+        let ua = self.user_agent.as_header();
+        let route_provider = DirectOrProxyProvider {
+            inner: endpoint
+                .enclave_websocket_provider_with_options(
+                    EnableDomainFronting::No,
+                    EnforceMinimumTls::Yes,
+                    ExpireEd25519Root::No,
+                    ExpireRsaRoot::No,
+                    OverrideNagleAlgorithm::OverrideToOff,
+                )
+                .map_routes(move |mut route| {
+                    route.fragment.headers.extend([ua.clone()]);
+                    route
+                }),
+            mode: DirectOrProxyMode::DirectOnly,
+        };
+        let lookup_err = |e: libsignal_net::cdsi::LookupError| match e {
+            libsignal_net::cdsi::LookupError::RateLimited(retry) => {
+                SignalError::Transport(format!("contact lookup rate limited: {retry}"))
+            }
+            other => SignalError::Transport(format!("contact lookup failed: {other}")),
+        };
+        let connection = libsignal_net::cdsi::CdsiConnection::connect_with(
+            resources,
+            endpoint.domain_config.connect.service,
+            route_provider,
+            endpoint.ws_config,
+            &endpoint.params,
+            auth,
+        )
+        .await
+        .map_err(lookup_err)?;
+        let request = libsignal_net::cdsi::LookupRequest {
+            new_e164s: vec![e164],
+            ..Default::default()
+        };
+        let (_token, collector) = connection.send_request(request).await.map_err(lookup_err)?;
+        let response = collector.collect().await.map_err(lookup_err)?;
+        Ok(response
+            .records
+            .into_iter()
+            .find(|r| r.e164 == e164)
+            .filter(|r| r.aci.is_some() || r.pni.is_some())
+            .map(|r| (r.aci, r.pni)))
+    }
+
     /// Sends a keep-alive request over an open [`ChatConnection`].
     pub async fn send_keepalive(conn: &ChatConnection, timeout: Duration) -> Result<()> {
         let reply = Self::ws_request(

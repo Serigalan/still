@@ -3609,6 +3609,7 @@ dependencies = [
  "tokio",
  "tokio-boring",
  "url",
+ "usernames",
  "uuid",
  "zeroize",
  "zkgroup",

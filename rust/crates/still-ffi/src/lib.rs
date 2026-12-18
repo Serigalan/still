@@ -298,6 +298,27 @@ pub struct FfiSharedContact {
     pub contact_id: Option<i64>,
 }
 
+/// What looking someone up found. `outcome`: 0 found (then `thread_id` is set), 1 not found,
+/// 2 not a number or username, 3 offline, 4 failed.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiFindResult {
+    pub outcome: i32,
+    pub thread_id: i64,
+}
+
+fn map_find(found: still_core::engine::FindOutcome) -> FfiFindResult {
+    use still_core::engine::FindOutcome;
+    let (outcome, thread_id) = match found {
+        FindOutcome::Found(id) => (0, id),
+        FindOutcome::NotFound => (1, 0),
+        FindOutcome::Invalid => (2, 0),
+        FindOutcome::Offline => (3, 0),
+        FindOutcome::Failed => (4, 0),
+    };
+    FfiFindResult { outcome, thread_id }
+}
+
 /// What was typed but not sent in a conversation.
 #[data]
 #[derive(Clone, Debug)]
@@ -900,6 +921,22 @@ impl StillCore {
     ) -> Result<u32, StillFfiError> {
         self.inner
             .forward(&message_ids, &thread_ids)
+            .map_err(to_ffi_err)
+    }
+
+    /// Finds someone on Signal by phone number and opens a conversation with them.
+    pub fn find_by_number(&self, number: String) -> Result<FfiFindResult, StillFfiError> {
+        self.inner
+            .find_by_number(&number)
+            .map(map_find)
+            .map_err(to_ffi_err)
+    }
+
+    /// Finds someone on Signal by username and opens a conversation with them.
+    pub fn find_by_username(&self, username: String) -> Result<FfiFindResult, StillFfiError> {
+        self.inner
+            .find_by_username(&username)
+            .map(map_find)
             .map_err(to_ffi_err)
     }
 

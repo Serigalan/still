@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.util.Log
 import com.kongeskog.still.bridge.rust.FfiAttachmentKind
+import com.kongeskog.still.bridge.rust.FfiFindResult
 import com.kongeskog.still.bridge.rust.FfiCallLinkRow
 import com.kongeskog.still.bridge.rust.FfiChatMessage
 import com.kongeskog.still.bridge.rust.FfiEventCallback
@@ -139,6 +140,18 @@ data class LinkPreview(val url: String, val title: String?, val description: Str
 
 /** A contact card in a message; [contactId] is someone Still knows on Signal with one of its numbers. */
 data class SharedContact(val name: String, val numbers: List<String>, val contactId: Long?)
+
+/** What looking someone up by number or username found. */
+sealed interface FindResult {
+    /** The conversation with them. */
+    data class Found(val threadId: Long) : FindResult
+    /** Nobody on Signal can be found by it. */
+    data object NotFound : FindResult
+    /** Not a phone number, or not a username Signal allows. */
+    data object Invalid : FindResult
+    data object Offline : FindResult
+    data object Failed : FindResult
+}
 
 /** Who reacted to a message, and with what. */
 data class Reaction(val name: String, val emoji: String)
@@ -769,6 +782,24 @@ class SignalClient private constructor(private val context: Context) {
     /** Sends copies of messages to conversations; returns how many files stayed behind, not downloaded. */
     suspend fun forward(messageIds: List<Long>, threadIds: List<Long>): Int = withContext(Dispatchers.IO) {
         core().forward(messageIds.toLongArray(), threadIds.toLongArray()).toInt()
+    }
+
+    /** Finds someone on Signal by phone number, as typed, and opens a conversation with them. */
+    suspend fun findByNumber(number: String): FindResult = withContext(Dispatchers.IO) {
+        runCatching { core().findByNumber(number).toKotlin() }.getOrElse { FindResult.Failed }
+    }
+
+    /** Finds someone on Signal by username, such as "ada.42", and opens a conversation with them. */
+    suspend fun findByUsername(username: String): FindResult = withContext(Dispatchers.IO) {
+        runCatching { core().findByUsername(username).toKotlin() }.getOrElse { FindResult.Failed }
+    }
+
+    private fun FfiFindResult.toKotlin(): FindResult = when (outcome) {
+        0 -> FindResult.Found(threadId)
+        1 -> FindResult.NotFound
+        2 -> FindResult.Invalid
+        3 -> FindResult.Offline
+        else -> FindResult.Failed
     }
 
     // --- Drafts ---

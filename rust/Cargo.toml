@@ -58,6 +58,7 @@ libsignal-net = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.
 libsignal-net-chat = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 signal-crypto = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
+usernames = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 
 still-sqlite3mc = { path = "crates/still-sqlite3mc" }
