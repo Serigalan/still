@@ -69,6 +69,11 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -243,6 +248,8 @@ fun ConversationScreen(
     onVote: (Long, Int) -> Unit = { _, _ -> },
     /** "View votes" under a poll: the message. */
     onPollVotes: (Long) -> Unit = {},
+    /** A tap on a web link in a message. */
+    onLink: (String) -> Unit = {},
     recording: RecordingUi? = null,
     onRecord: () -> Unit = {},
     onRecordCancel: () -> Unit = {},
@@ -307,7 +314,7 @@ fun ConversationScreen(
                             item.groupedWithPrev -> 4.dp
                             else -> 16.dp
                         }
-                        Bubble(item, showSenders, largeText, playing, topGap, onMessage, onRetry, onAttachment, onVote, onPollVotes, dismissKeyboard)
+                        Bubble(item, showSenders, largeText, playing, topGap, onMessage, onRetry, onAttachment, onVote, onPollVotes, onLink, dismissKeyboard)
                     }
                     if (onLoadEarlier != null) {
                         item(key = "earlier") {
@@ -362,7 +369,7 @@ private fun Bubble(
     item: BubbleItem, showSender: Boolean, largeText: Boolean, playing: Long?,
     topGap: androidx.compose.ui.unit.Dp,
     onMessage: (Long) -> Unit, onRetry: (Long) -> Unit, onAttachment: (Long) -> Unit, onVote: (Long, Int) -> Unit, onPollVotes: (Long) -> Unit,
-    onDismissKeyboard: () -> Unit,
+    onLink: (String) -> Unit, onDismissKeyboard: () -> Unit,
 ) {
     val style = if (largeText) MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp, fontWeight = FontWeight.Normal)
     else MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp, letterSpacing = 0.2.sp)
@@ -441,7 +448,27 @@ private fun Bubble(
                     }
                 }
             }
-            if (item.body.isNotEmpty()) TextMMD(item.body, style = style, fontWeight = if (item.poll != null) FontWeight.Bold else null)
+            if (item.body.isNotEmpty()) {
+                val links = remember(item.body) { findLinks(item.body) }
+                val weight = if (item.poll != null) FontWeight.Bold else null
+                if (links.isEmpty()) {
+                    TextMMD(item.body, style = style, fontWeight = weight)
+                } else {
+                    // Underlined, as links are on paper; a tap opens the page inside Still.
+                    val text = remember(item.body, links) {
+                        buildAnnotatedString {
+                            append(item.body)
+                            links.forEach { (range, url) ->
+                                addLink(
+                                    LinkAnnotation.Clickable(url, TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))) { onLink(url) },
+                                    range.first, range.last + 1,
+                                )
+                            }
+                        }
+                    }
+                    TextMMD(text, style = style, fontWeight = weight)
+                }
+            }
             if (item.poll != null) PollOptions(item.poll, style, onVote = { onVote(item.id, it) }, onVotes = { onPollVotes(item.id) }, onLongClick = openMessage)
         }
         if (item.reactions != null) {
@@ -711,6 +738,10 @@ data class MessageActionsUi(
     val canCopy: Boolean = true,
     /** Our own poll that still takes votes. */
     val canEndPoll: Boolean = false,
+    /** A downloaded photo or file that can be kept in the Download folder. */
+    val canSave: Boolean = false,
+    /** A downloaded file that another app may be able to show. */
+    val canOpenWith: Boolean = false,
 )
 
 /** What can be done with one message. A full screen, not a pop-up: overlays ghost on this display. */
@@ -725,6 +756,8 @@ fun MessageScreen(
     onDeleteForMe: () -> Unit,
     onDeleteForEveryone: () -> Unit,
     onEndPoll: () -> Unit = {},
+    onSave: () -> Unit = {},
+    onOpenWith: () -> Unit = {},
 ) {
     // Ending a poll asks once more in the same row, as deleting a conversation does.
     var ending by remember { mutableStateOf(false) }
@@ -745,6 +778,8 @@ fun MessageScreen(
         if (state.canEdit) ListRow(stringResource(R.string.edit), onClick = onEdit)
         if (state.canEndPoll) ListRow(stringResource(if (ending) R.string.tap_again_to_end else R.string.end_poll), onClick = { if (ending) onEndPoll() else ending = true })
         if (state.canCopy) ListRow(stringResource(R.string.copy), onClick = onCopy)
+        if (state.canSave) ListRow(stringResource(R.string.save_file), onClick = onSave)
+        if (state.canOpenWith) ListRow(stringResource(R.string.open_with), onClick = onOpenWith)
         ListRow(stringResource(R.string.delete_for_me), onClick = onDeleteForMe)
         if (state.own && state.canWrite) ListRow(stringResource(R.string.delete_for_everyone), onClick = onDeleteForEveryone)
     }
@@ -823,15 +858,6 @@ fun ChatActionsScreen(
         }
         ListRow(stringResource(if (state.archived) R.string.unarchive else R.string.archive), onClick = { onArchive(!state.archived) })
         ListRow(stringResource(if (deleting) R.string.tap_again_to_delete else R.string.delete), onClick = { if (deleting) onDelete() else deleting = true })
-    }
-}
-
-/** What can be done with a file in a conversation: show it in another app, or keep a copy. */
-@Composable
-fun FileActionsScreen(name: String, onBack: () -> Unit, onView: () -> Unit, onSave: () -> Unit) {
-    Screen(name, onBack) {
-        ListRow(stringResource(R.string.view_file), onClick = onView)
-        ListRow(stringResource(R.string.save_file), onClick = onSave)
     }
 }
 

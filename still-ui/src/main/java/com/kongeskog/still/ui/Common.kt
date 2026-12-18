@@ -22,6 +22,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -274,3 +275,32 @@ fun SecondaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolea
         TextMMD(text, style = MaterialTheme.typography.titleMedium, maxLines = 1)
     }
 }
+
+/**
+ * A short word that something worked, low on the screen, gone after a moment or a tap. One bordered
+ * box without shadow or animation, so the display draws it and takes it away cleanly.
+ */
+@Composable
+fun Notice(key: Any, text: String, onDismiss: () -> Unit) {
+    LaunchedEffect(key) {
+        kotlinx.coroutines.delay(NOTICE_MILLIS)
+        onDismiss()
+    }
+    Box(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
+        val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+        Box(
+            Modifier
+                .background(Color.White, shape)
+                .border(2.dp, Color.Black, shape)
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+        ) {
+            TextMMD(
+                text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+private const val NOTICE_MILLIS = 2500L

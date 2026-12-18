@@ -152,7 +152,6 @@
     <string name="unpin_chat">Unpin</string>
     <string name="unarchive">Unarchive</string>
     <string name="delete">Delete</string>
-    <string name="view_file">View</string>
     <string name="save_file">Save</string>
     <string name="file_saved">Saved to Download</string>
     <string name="file_not_saved">Could not save the file</string>
@@ -171,4 +170,6 @@
     <string name="page_keys_because_of">Because of %1$s?</string>
     <string name="group_notifications">Groups</string>
     <string name="call_notifications">Calls</string>
+    <string name="open_with">Open with another app</string>
+    <string name="page_not_loaded">The page could not be loaded.</string>
 </resources>

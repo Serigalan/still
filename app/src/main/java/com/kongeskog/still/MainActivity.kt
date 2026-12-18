@@ -99,7 +99,9 @@ import com.kongeskog.still.ui.PhotoScreen
 import com.kongeskog.still.ui.PollOptionUi
 import com.kongeskog.still.ui.ChatActionsScreen
 import com.kongeskog.still.ui.ChatActionsUi
-import com.kongeskog.still.ui.FileActionsScreen
+import com.kongeskog.still.ui.Notice
+import com.kongeskog.still.ui.WebContent
+import com.kongeskog.still.ui.WebScreen
 import com.kongeskog.still.ui.PdfScreen
 import com.kongeskog.still.ui.PageKeys
 import com.kongeskog.still.ui.PageKeysMode
@@ -121,6 +123,11 @@ import kotlinx.coroutines.withContext
 private enum class Page { Welcome, Link, Checks }
 
 private const val PAGE_KEYS_PREFS = "still_page_keys"
+/** Pictures that Android can draw, when sent as files. */
+private val PICTURE_TYPES = setOf("image/jpeg", "image/png", "image/webp", "image/gif", "image/bmp", "image/heic", "image/heif")
+private val PICTURE_ENDINGS = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif")
+/** Larger HTML files are handed to another app rather than read into memory. */
+private const val MAX_HTML_BYTES = 4L * 1024 * 1024
 private const val PAGE_KEYS_MODE = "mode"
 
 /** Messages loaded per step of "Load earlier". */
@@ -143,7 +150,10 @@ private sealed interface Nav {
     data object Archived : Nav
     data object NewGroup : Nav
     data class Photo(val path: String) : Nav
-    data class FileActions(val file: com.kongeskog.still.bridge.ChatAttachment) : Nav
+    /** A web page opened from a link in a message. */
+    data class Web(val url: String) : Nav
+    /** A sent HTML file, shown as a page. */
+    data class HtmlFile(val file: com.kongeskog.still.bridge.ChatAttachment) : Nav
     data class Pdf(val file: com.kongeskog.still.bridge.ChatAttachment) : Nav
     data object Contacts : Nav
     data class Settings(val page: SettingsPage) : Nav
@@ -176,12 +186,15 @@ class MainActivity : ComponentActivity() {
                     var page by remember { mutableStateOf(Page.Welcome) }
 
                     val current = account
-                    when {
-                        !loaded -> Unit // one blank white frame while the database opens
-                        current != null -> Chats(client)
-                        page == Page.Link -> Linking(client, onBack = { page = Page.Welcome })
-                        page == Page.Checks -> Checks(onBack = { page = Page.Welcome })
-                        else -> WelcomeScreen(onLink = { page = Page.Link })
+                    Box(Modifier.fillMaxSize()) {
+                        when {
+                            !loaded -> Unit // one blank white frame while the database opens
+                            current != null -> Chats(client)
+                            page == Page.Link -> Linking(client, onBack = { page = Page.Welcome })
+                            page == Page.Checks -> Checks(onBack = { page = Page.Welcome })
+                            else -> WelcomeScreen(onLink = { page = Page.Link })
+                        }
+                        notice.value?.let { (key, text) -> Notice(key, text) { if (notice.value?.first == key) notice.value = null } }
                     }
                 }
             }
@@ -190,6 +203,12 @@ class MainActivity : ComponentActivity() {
 
     /** Set when a notification is tapped; the conversation list opens that thread once. */
     private val requestedThread = mutableStateOf<Long?>(null)
+    /** A short word that something worked, over whatever screen is shown; keyed so a repeat shows again. */
+    private val notice = mutableStateOf<Pair<Long, String>?>(null)
+
+    private fun showNotice(text: String) {
+        notice.value = System.nanoTime() to text
+    }
     /** Set when a call notification is tapped to bring the active call screen back to the front. */
     private val requestedCall = mutableStateOf(false)
     /** Set when the Answer button on an incoming-call notification is tapped. */
@@ -617,7 +636,18 @@ class MainActivity : ComponentActivity() {
                 onDetails = { push(Nav.Details(top.thread)) },
                 onMessage = { push(Nav.Message(top.thread, it)) },
                 onPhoto = { push(Nav.Photo(it)) },
-                onFile = { push(Nav.FileActions(it)) },
+                onFile = { file, message ->
+                    // What Still can show opens at once; anything else offers what can be done with it.
+                    val path = file.path
+                    when {
+                        path == null -> Unit
+                        isPdf(file) -> push(Nav.Pdf(file))
+                        isPicture(file) -> push(Nav.Photo(path))
+                        isHtml(file) -> push(Nav.HtmlFile(file))
+                        else -> push(Nav.Message(top.thread, message))
+                    }
+                },
+                onLink = { push(Nav.Web(it)) },
                 onAttach = { push(Nav.Attach(top.thread)) },
                 onPollVotes = { push(Nav.PollVotes(top.thread, it)) },
             )
@@ -653,15 +683,23 @@ class MainActivity : ComponentActivity() {
                 pop() // to the conversation
             }
             is Nav.Photo -> PhotoScreen(top.path, onBack = pop)
-            is Nav.FileActions -> FileActionsScreen(
-                top.file.name.ifBlank { getString(com.kongeskog.still.ui.R.string.file) },
-                onBack = pop,
-                onView = {
-                    pop()
-                    if (isPdf(top.file)) push(Nav.Pdf(top.file)) else viewAttachment(client, top.file)
-                },
-                onSave = { pop(); saveAttachment(client, top.file) },
-            )
+            is Nav.Web -> WebScreen(WebContent.Page(top.url), onBack = pop, onLink = { push(Nav.Web(it)) })
+            is Nav.HtmlFile -> {
+                val attachment = top.file
+                val html by produceState<String?>(null, attachment) {
+                    value = withContext(Dispatchers.IO) { readHtml(client, attachment) }
+                    if (value == null) {
+                        pop()
+                        viewAttachment(client, attachment)
+                    }
+                }
+                html?.let {
+                    WebScreen(
+                        WebContent.File(attachment.name.ifBlank { getString(com.kongeskog.still.ui.R.string.file) }, it),
+                        onBack = pop, onLink = { url -> push(Nav.Web(url)) },
+                    )
+                }
+            }
             is Nav.Pdf -> {
                 val attachment = top.file
                 // Kept encrypted on the phone: shown from a decrypted copy that goes with the screen.
@@ -907,6 +945,31 @@ class MainActivity : ComponentActivity() {
     private fun isPdf(file: com.kongeskog.still.bridge.ChatAttachment) =
         file.contentType.equals("application/pdf", ignoreCase = true) || file.name.endsWith(".pdf", ignoreCase = true)
 
+    /** A picture sent as a file rather than as a photo: shown like one. */
+    private fun isPicture(file: com.kongeskog.still.bridge.ChatAttachment): Boolean {
+        val type = file.contentType.lowercase()
+        val name = file.name.lowercase()
+        return type in PICTURE_TYPES || PICTURE_ENDINGS.any { name.endsWith(it) }
+    }
+
+    private fun isHtml(file: com.kongeskog.still.bridge.ChatAttachment) =
+        file.contentType.equals("text/html", ignoreCase = true) ||
+            file.name.endsWith(".html", ignoreCase = true) || file.name.endsWith(".htm", ignoreCase = true)
+
+    /** The text of a sent HTML file, or null if it cannot be read or is too large to show. */
+    private fun readHtml(client: SignalClient, file: com.kongeskog.still.bridge.ChatAttachment): String? {
+        val path = file.path ?: return null
+        val ephemeral = path.endsWith(".stla")
+        val source = (if (ephemeral) client.materializeAttachmentTemp(path, file.name) else File(path)) ?: return null
+        return try {
+            if (source.length() > MAX_HTML_BYTES) null else source.readText()
+        } catch (_: Exception) {
+            null
+        } finally {
+            if (ephemeral) source.delete()
+        }
+    }
+
     /** Hands a downloaded file to whichever app can show it. */
     private fun viewAttachment(client: SignalClient, file: com.kongeskog.still.bridge.ChatAttachment) {
         val path = file.path ?: return
@@ -921,22 +984,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Keeps a copy of a downloaded file in the shared Download folder, as Signal's "Save" does. */
-    private fun saveAttachment(client: SignalClient, file: com.kongeskog.still.bridge.ChatAttachment) {
-        val path = file.path ?: return
+    /**
+     * Keeps a copy of downloaded photos and files in the shared Download folder, as Signal's "Save"
+     * does, and says on screen whether it worked.
+     */
+    private fun saveAttachments(client: SignalClient, files: List<com.kongeskog.still.bridge.ChatAttachment>) {
+        val saving = files.filter { it.path != null }
+        if (saving.isEmpty()) return
         lifecycleScope.launch {
             val saved = withContext(Dispatchers.IO) {
-                val ephemeral = path.endsWith(".stla")
-                val source = if (ephemeral) client.materializeAttachmentTemp(path, file.name) else File(path)
-                try {
-                    source != null && saveToDownloads(this@MainActivity, source, file.name, file.contentType)
-                } finally {
-                    if (ephemeral) source?.delete()
+                saving.all { file ->
+                    val path = file.path ?: return@all false
+                    val ephemeral = path.endsWith(".stla")
+                    val source = if (ephemeral) client.materializeAttachmentTemp(path, file.name) else File(path)
+                    try {
+                        source != null && saveToDownloads(this@MainActivity, source, savedName(file), file.contentType)
+                    } finally {
+                        if (ephemeral) source?.delete()
+                    }
                 }
             }
-            val text = if (saved) com.kongeskog.still.ui.R.string.file_saved else com.kongeskog.still.ui.R.string.file_not_saved
-            android.widget.Toast.makeText(this@MainActivity, getString(text), android.widget.Toast.LENGTH_LONG).show()
+            showNotice(getString(if (saved) com.kongeskog.still.ui.R.string.file_saved else com.kongeskog.still.ui.R.string.file_not_saved))
         }
+    }
+
+    /** Photos often come without a name; they are kept under one with the right ending. */
+    private fun savedName(file: com.kongeskog.still.bridge.ChatAttachment): String {
+        if (file.name.isNotBlank()) return file.name
+        val ending = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(file.contentType)?.let { ".$it" }.orEmpty()
+        return "Signal-${System.currentTimeMillis()}$ending"
     }
 
     @Composable
@@ -946,7 +1022,9 @@ class MainActivity : ComponentActivity() {
         inCall: Boolean = false,
         replyTo: Long?, onReplyDone: () -> Unit, editing: Long?, onEditDone: () -> Unit,
         onBack: () -> Unit, onDetails: () -> Unit, onMessage: (Long) -> Unit, onPhoto: (String) -> Unit,
-        onFile: (com.kongeskog.still.bridge.ChatAttachment) -> Unit,
+        /** A tap on a downloaded file: the file and the message it came with. */
+        onFile: (com.kongeskog.still.bridge.ChatAttachment, Long) -> Unit,
+        onLink: (String) -> Unit,
         onAttach: () -> Unit,
         onPollVotes: (Long) -> Unit,
     ) {
@@ -1049,12 +1127,13 @@ class MainActivity : ComponentActivity() {
                     path == null -> client.download(attachmentId)
                     file.kind == AttachmentKind.Photo -> onPhoto(path)
                     file.kind == AttachmentKind.Voice -> player.toggle(lifecycleScope, attachmentId, path, client::readAttachmentBytes)
-                    else -> onFile(file)
+                    else -> onFile(file, messages.first { m -> m.attachments.any { it.id == attachmentId } }.id)
                 }
             },
             onAttach = onAttach,
             onVote = client::vote,
             onPollVotes = onPollVotes,
+            onLink = onLink,
             draft = drafts[id].orEmpty(),
             onDraft = { drafts[id] = it },
             mentionable = mentionable,
@@ -1148,6 +1227,8 @@ class MainActivity : ComponentActivity() {
                     System.currentTimeMillis() - current.sentAt < DateUtils.DAY_IN_MILLIS,
                 canCopy = current.body.isNotEmpty(),
                 canEndPoll = current.outgoing && current.poll?.ended == false && current.status != MessageStatus.Sending && current.status != MessageStatus.Failed,
+                canSave = current.attachments.any { it.path != null && it.kind != AttachmentKind.Voice },
+                canOpenWith = current.attachments.any { it.path != null && it.kind == AttachmentKind.File },
             ),
             onBack = onBack,
             onReact = { emoji -> client.react(current.id, emoji); onBack() },
@@ -1160,6 +1241,14 @@ class MainActivity : ComponentActivity() {
             onDeleteForMe = { client.deleteForMe(current.id); onBack() },
             onDeleteForEveryone = { client.deleteForEveryone(current.id); onBack() },
             onEndPoll = { client.endPoll(current.id); onBack() },
+            onSave = {
+                saveAttachments(client, current.attachments.filter { it.kind != AttachmentKind.Voice })
+                onBack()
+            },
+            onOpenWith = {
+                current.attachments.firstOrNull { it.path != null && it.kind == AttachmentKind.File }?.let { viewAttachment(client, it) }
+                onBack()
+            },
         )
     }
 
