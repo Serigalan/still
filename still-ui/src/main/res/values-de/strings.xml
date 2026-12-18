@@ -245,4 +245,5 @@
     <string name="info_delivered_at">Zugestellt %1$s</string>
     <string name="info_not_delivered">Noch nicht zugestellt</string>
     <string name="go_to_quoted">Zur beantworteten Nachricht</string>
+    <string name="voice_speed">Tempo %1$s-fach. Tippen zum Ändern</string>
 </resources>

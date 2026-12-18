@@ -1189,6 +1189,19 @@ impl StillEngine {
         Ok(lookup)
     }
 
+    /// Every draft kept, as (conversation, text).
+    pub fn drafts(&self) -> Result<Vec<(i64, String)>> {
+        Ok(self.store.with_conn(|conn| ChatDao::new(conn).drafts())?)
+    }
+
+    /// Keeps what was typed but not sent in a conversation, across restarts; empty removes it.
+    /// Does not announce a change: nothing on screen depends on it.
+    pub fn set_draft(&self, thread_id: i64, body: &str) -> Result<()> {
+        Ok(self
+            .store
+            .with_conn(|conn| ChatDao::new(conn).set_draft(thread_id, body))?)
+    }
+
     /// Who reacted to a message, and with what; the user is named as "You".
     pub fn reactions(&self, message_id: i64) -> Result<Vec<ReactionInfo>> {
         let labels = self.labels.get();

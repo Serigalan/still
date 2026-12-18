@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.MimeTypeMap
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -309,6 +310,10 @@ class VoicePlayer {
     val position = mutableIntStateOf(0)
     /** The length of each voice note measured so far, in seconds, by attachment. */
     val lengths = mutableStateMapOf<Long, Int>()
+    /** How fast voice notes play: 1, 1.5 or 2 times. */
+    val speed = mutableFloatStateOf(1f)
+    /** Told which voice note played to its end, so that the next one can follow. */
+    var onFinished: ((Long) -> Unit)? = null
     private val measuring = HashSet<Long>()
     /** One voice note is decrypted at a time for measuring, so a long chat does not fill memory. */
     private val measureLock = Mutex()
@@ -388,7 +393,10 @@ class VoicePlayer {
                 } else {
                     mp.setDataSource(path)
                 }
-                mp.setOnCompletionListener { stop() }
+                mp.setOnCompletionListener {
+                    stop()
+                    onFinished?.invoke(id)
+                }
                 mp.setOnErrorListener { _, _, _ -> stop(); true }
                 withContext(Dispatchers.IO) { mp.prepare() }
                 if (playing.value != id || player !== mp) {
@@ -397,6 +405,7 @@ class VoicePlayer {
                 }
                 if (id !in lengths && mp.duration > 0) lengths[id] = ((mp.duration + 500) / 1000).coerceAtLeast(1)
                 mp.start()
+                applySpeed(mp)
                 // Whole seconds only, so the screen redraws once a second at most.
                 tickJob = scope.launch {
                     while (player === mp) {
@@ -408,6 +417,24 @@ class VoicePlayer {
                 if (!dataSourceAttached) bytes?.fill(0)
                 stop()
             }
+        }
+    }
+
+    /** The next speed after the present one: 1, 1.5, 2, then 1 again. Applies at once to what plays. */
+    fun nextSpeed() {
+        speed.floatValue = when (speed.floatValue) {
+            1f -> 1.5f
+            1.5f -> 2f
+            else -> 1f
+        }
+        player?.let(::applySpeed)
+    }
+
+    private fun applySpeed(mp: MediaPlayer) {
+        try {
+            if (mp.isPlaying) mp.playbackParams = mp.playbackParams.setSpeed(speed.floatValue)
+        } catch (_: Exception) {
+            // Some decoders cannot change speed; the note plays on as it was.
         }
     }
 

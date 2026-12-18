@@ -158,6 +158,9 @@ private val PICTURE_ENDINGS = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", "
 /** Larger HTML files are handed to another app rather than read into memory. */
 private const val MAX_HTML_BYTES = 4L * 1024 * 1024
 private const val PAGE_KEYS_MODE = "mode"
+/** How fast voice notes play, kept on this phone only. */
+private const val VOICE_PREFS = "still_voice"
+private const val VOICE_SPEED = "speed"
 
 /** Messages loaded per step of "Load earlier". */
 private const val PAGE = 60
@@ -215,6 +218,7 @@ class MainActivity : ComponentActivity() {
         takeIntent(intent)
         val client = SignalClient.get(this)
         AttachmentMedia.readBytes = client::readAttachmentBytes
+        player.speed.floatValue = getSharedPreferences(VOICE_PREFS, MODE_PRIVATE).getFloat(VOICE_SPEED, 1f)
         setContent {
             ThemeMMD {
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
@@ -266,6 +270,12 @@ class MainActivity : ComponentActivity() {
     private val pageKeysMode by lazy {
         val stored = getSharedPreferences(PAGE_KEYS_PREFS, MODE_PRIVATE).getString(PAGE_KEYS_MODE, null)
         mutableStateOf(PageKeysMode.entries.firstOrNull { it.name == stored } ?: PageKeysMode.DownForward)
+    }
+
+    /** Plays voice notes at the next speed, and keeps it for the next time. */
+    private fun nextVoiceSpeed() {
+        player.nextSpeed()
+        getSharedPreferences(VOICE_PREFS, MODE_PRIVATE).edit().putFloat(VOICE_SPEED, player.speed.floatValue).apply()
     }
 
     private fun setPageKeys(mode: PageKeysMode) {
@@ -460,6 +470,8 @@ class MainActivity : ComponentActivity() {
         // Nothing records or plays once Still is out of sight.
         if (recorder.since.value != null) recorder.cancel()
         player.stop()
+        // A draft being typed is kept even if Android ends Still while it is away.
+        SignalClient.get(this).saveDrafts()
         resumed = false
         publishVisible()
         super.onPause()
@@ -950,7 +962,6 @@ class MainActivity : ComponentActivity() {
                 onLinked = {
                     lastThread.clear()
                     lastMessages.clear()
-                    drafts.clear()
                     lastContacts = null
                     lastArchived = null
                     reply = null
@@ -1248,7 +1259,6 @@ class MainActivity : ComponentActivity() {
     private val lastThread = HashMap<Long, com.kongeskog.still.bridge.ThreadSummary>()
     private val lastMessages = HashMap<Long, List<com.kongeskog.still.bridge.ChatMessage>>()
     /** Text written but not sent, so that a visit to another screen does not lose it. */
-    private val drafts = HashMap<Long, String>()
     private var lastContacts: List<com.kongeskog.still.bridge.Contact>? = null
     private var lastArchived: List<com.kongeskog.still.bridge.ThreadSummary>? = null
 
@@ -1378,6 +1388,37 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(id, latestId, unread, unreadKnown) {
             if (unreadKnown && unread > 0) runCatching { client.markRead(id) }
         }
+        // A voice note that played to its end is followed by the one right after it, if there is
+        // one; one still to be fetched plays as soon as it is here.
+        var voiceWaiting by remember(id) { mutableStateOf<Long?>(null) }
+        DisposableEffect(id) {
+            player.onFinished = { done ->
+                val list = lastMessages[id].orEmpty()
+                val at = list.indexOfFirst { m -> m.attachments.any { it.id == done } }
+                val note = list.getOrNull(at + 1)?.takeIf { at >= 0 && !it.isEvent }
+                    ?.attachments?.firstOrNull { it.kind == AttachmentKind.Voice }
+                val path = note?.path
+                when {
+                    note == null -> Unit
+                    path != null -> player.toggle(lifecycleScope, note.id, path, client::readAttachmentBytes)
+                    else -> {
+                        voiceWaiting = note.id
+                        client.download(note.id)
+                    }
+                }
+            }
+            onDispose { player.onFinished = null }
+        }
+        LaunchedEffect(messages, voiceWaiting) {
+            val waiting = voiceWaiting ?: return@LaunchedEffect
+            val note = messages.firstNotNullOfOrNull { m -> m.attachments.firstOrNull { it.id == waiting } }
+            val path = note?.path
+            if (note == null) voiceWaiting = null
+            else if (path != null) {
+                voiceWaiting = null
+                if (player.playing.value == null) player.toggle(lifecycleScope, note.id, path, client::readAttachmentBytes)
+            }
+        }
         // A view-once photo still downloading opens as soon as it is here.
         var viewOnceWaiting by remember(id) { mutableStateOf<Long?>(null) }
         LaunchedEffect(messages, viewOnceWaiting) {
@@ -1497,6 +1538,8 @@ class MainActivity : ComponentActivity() {
             onLoadEarlier = if (messages.size >= limit) { { limit += PAGE } } else null,
             playing = player.playing.value,
             playedSeconds = player.position.intValue,
+            voiceSpeed = player.speed.floatValue,
+            onVoiceSpeed = ::nextVoiceSpeed,
             onAttachment = { attachmentId ->
                 val file = messages.firstNotNullOfOrNull { m -> m.attachments.firstOrNull { it.id == attachmentId } }
                 val path = file?.path
@@ -1512,8 +1555,8 @@ class MainActivity : ComponentActivity() {
             onVote = client::vote,
             onPollVotes = onPollVotes,
             onLink = onLink,
-            draft = drafts[id].orEmpty(),
-            onDraft = { drafts[id] = it },
+            draft = client.draft(id),
+            onDraft = { client.setDraft(id, it) },
             mentionable = mentionable,
             recording = recorder.since.value?.let { RecordingUi(elapsed(it)) },
             onRecord = {

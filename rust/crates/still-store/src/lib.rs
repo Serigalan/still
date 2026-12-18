@@ -392,6 +392,45 @@ mod tests {
     }
 
     #[test]
+    fn drafts_survive_reopening_and_go_with_a_cleared_conversation() {
+        let path = temp_path("drafts");
+        let key = [9u8; DB_KEY_LEN];
+        let drafts = |store: &StillStore| store.with_conn(|c| chats::ChatDao::new(c).drafts());
+        {
+            let store = StillStore::open(&path, &key).unwrap();
+            store
+                .with_conn(|c| {
+                    let dao = chats::ChatDao::new(c);
+                    dao.set_draft(1, "Bis morgen")?;
+                    dao.set_draft(2, "Erst")?;
+                    dao.set_draft(2, "Dann anders")?;
+                    dao.set_draft(3, "Weg")?;
+                    dao.set_draft(3, "")
+                })
+                .unwrap();
+        }
+        let store = StillStore::open(&path, &key).unwrap();
+        let mut kept = drafts(&store).unwrap();
+        kept.sort();
+        assert_eq!(
+            kept,
+            vec![
+                (1, "Bis morgen".to_string()),
+                (2, "Dann anders".to_string())
+            ]
+        );
+        store
+            .with_conn(|c| chats::ChatDao::new(c).clear_thread(1))
+            .unwrap();
+        assert_eq!(
+            drafts(&store).unwrap(),
+            vec![(2, "Dann anders".to_string())]
+        );
+        drop(store);
+        cleanup_db(&path);
+    }
+
+    #[test]
     fn database_from_before_polls_gains_their_tables() {
         let path = temp_path("no-polls");
         let key = [7u8; DB_KEY_LEN];

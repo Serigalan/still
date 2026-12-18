@@ -280,6 +280,11 @@ CREATE TABLE IF NOT EXISTS `receipt` (
     `readAt` INTEGER,
     PRIMARY KEY(`messageId`, `recipientId`)
 );
+
+CREATE TABLE IF NOT EXISTS `draft` (
+    `threadId` INTEGER PRIMARY KEY NOT NULL,
+    `body` TEXT NOT NULL
+);
 "#;
 
 /// All 17 application tables present in Still Room schema v12.

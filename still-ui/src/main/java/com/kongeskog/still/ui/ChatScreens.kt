@@ -294,6 +294,9 @@ fun ConversationScreen(
     onContactSave: (Long, Int) -> Unit = { _, _ -> },
     /** "View photo" on a message that can be viewed once. */
     onViewOnce: (Long) -> Unit = {},
+    /** How fast voice notes play, and the button that changes it while one plays. */
+    voiceSpeed: Float = 1f,
+    onVoiceSpeed: () -> Unit = {},
     onSend: ((String) -> Unit)?,
 ) {
     val list = rememberLazyListState()
@@ -416,6 +419,8 @@ fun ConversationScreen(
                                 onContactMessage = { onContactMessage(item.id, it) },
                                 onContactSave = { onContactSave(item.id, it) },
                                 onViewOnce = { onViewOnce(item.id) },
+                                voiceSpeed = voiceSpeed,
+                                onVoiceSpeed = onVoiceSpeed,
                             )
                         }
                     }
@@ -477,6 +482,8 @@ private fun Bubble(
     onContactMessage: (Int) -> Unit = {},
     onContactSave: (Int) -> Unit = {},
     onViewOnce: () -> Unit = {},
+    voiceSpeed: Float = 1f,
+    onVoiceSpeed: () -> Unit = {},
 ) {
     val style = if (largeText) MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp, fontWeight = FontWeight.Normal)
     else MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp, letterSpacing = 0.2.sp)
@@ -557,7 +564,7 @@ private fun Bubble(
                 if (file.type == AttachmentType.Photo && file.path != null) {
                     BubbleImage(file.path, onClick = { onAttachment(file.id) }, onLongClick = openMessage)
                 } else if (file.type == AttachmentType.Voice && file.seconds != null) {
-                    VoiceNote(file, playing == file.id, played, onClick = { onAttachment(file.id) }, onLongClick = openMessage)
+                    VoiceNote(file, playing == file.id, played, voiceSpeed, onClick = { onAttachment(file.id) }, onLongClick = openMessage, onSpeed = onVoiceSpeed)
                 } else {
                     Row(
                         Modifier
@@ -632,7 +639,10 @@ private fun Bubble(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VoiceNote(file: AttachmentItem, playing: Boolean, played: Int, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun VoiceNote(
+    file: AttachmentItem, playing: Boolean, played: Int, speed: Float,
+    onClick: () -> Unit, onLongClick: () -> Unit, onSpeed: () -> Unit,
+) {
     val length = file.seconds ?: 0
     val at = played.coerceIn(0, length)
     val spoken = if (playing) stringResource(R.string.voice_note_at, clock(at), clock(length)) else stringResource(R.string.voice_note_length, clock(length))
@@ -647,8 +657,25 @@ private fun VoiceNote(file: AttachmentItem, playing: Boolean, played: Int, onCli
         // Only the bar needs a set width; at rest the name and its length take what they need.
         Column(Modifier.padding(start = 8.dp).then(if (playing) Modifier.width(VOICE_BAR_WIDTH) else Modifier)) {
             if (playing) {
-                // While it plays: "0:50/2:05", and a bar below that fills from the left.
-                TextMMD("${clock(at)}/${clock(length)}", Modifier.align(Alignment.End), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                // While it plays: the speed, which a tap changes, "0:50/2:05", and a bar below that fills from the left.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val factor = speedLabel(speed)
+                    val spokenSpeed = stringResource(R.string.voice_speed, factor)
+                    Box(
+                        Modifier
+                            .heightIn(min = 36.dp)
+                            .widthIn(min = 52.dp)
+                            .border(2.dp, Color.Black, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onSpeed)
+                            .semantics { contentDescription = spokenSpeed }
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        TextMMD("$factor×", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextMMD("${clock(at)}/${clock(length)}", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                }
                 Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(6.dp).border(1.dp, Color.Black)) {
                     if (at > 0 && length > 0) Box(Modifier.fillMaxHeight().fillMaxWidth(at.toFloat() / length).background(Color.Black))
                 }
@@ -666,6 +693,10 @@ private fun VoiceNote(file: AttachmentItem, playing: Boolean, played: Int, onCli
 }
 
 private val VOICE_BAR_WIDTH = 190.dp
+
+/** A speed as this language writes it: "1", "1,5" or "2". */
+private fun speedLabel(speed: Float): String =
+    java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(speed)
 
 /** Minutes and seconds, such as "1:05". */
 private fun clock(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)

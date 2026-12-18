@@ -1097,6 +1097,30 @@ impl<'a> ChatDao<'a> {
         Ok(())
     }
 
+    /// Keeps what was typed but not sent in a conversation; an empty text removes it.
+    pub fn set_draft(&self, thread_id: i64, body: &str) -> Result<()> {
+        if body.is_empty() {
+            self.conn
+                .execute("DELETE FROM draft WHERE threadId = ?1", params![thread_id])?;
+        } else {
+            self.conn.execute(
+                "INSERT INTO draft (threadId, body) VALUES (?1, ?2)
+                 ON CONFLICT(threadId) DO UPDATE SET body = excluded.body",
+                params![thread_id, body],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Every draft kept, by conversation.
+    pub fn drafts(&self) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self.conn.prepare("SELECT threadId, body FROM draft")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
     pub fn insert_attachment(&self, row: &AttachmentRow) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO attachment (messageId, pointer, contentType, fileName, size, voiceNote, localPath)
@@ -1336,6 +1360,8 @@ impl<'a> ChatDao<'a> {
             "UPDATE thread SET lastMessageAt = 0, snippet = NULL, unread = 0 WHERE id = ?1",
             [thread_id],
         )?;
+        self.conn
+            .execute("DELETE FROM draft WHERE threadId = ?1", [thread_id])?;
         self.clear_marked_unread(thread_id)?;
         Ok(())
     }

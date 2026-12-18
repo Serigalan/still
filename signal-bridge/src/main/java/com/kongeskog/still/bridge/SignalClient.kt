@@ -432,6 +432,8 @@ class SignalClient private constructor(private val context: Context) {
         val info = c.accountInfo()
         _account.value = info?.let { AccountInfo(it.number, it.deviceId) }
         _settings.value = c.settings().toKotlin()
+        drafts.clear()
+        runCatching { c.drafts() }.getOrNull()?.forEach { drafts[it.threadId] = it.body }
         if (info != null) {
             val idKey = info.aci to info.deviceId
             var oldCalls: Calls? = null
@@ -762,6 +764,42 @@ class SignalClient private constructor(private val context: Context) {
     /** A view-once photo was shown and closed: it is deleted, here and on the other devices. */
     fun viewOnceOpened(messageId: Long) {
         scope.launch(Dispatchers.IO) { core().viewOnceOpened(messageId) }
+    }
+
+    // --- Drafts ---
+
+    /** What was typed but not sent, by conversation; read from the database by [load]. */
+    private val drafts = java.util.concurrent.ConcurrentHashMap<Long, String>()
+    private val unsavedDrafts = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    private var draftSave: Job? = null
+
+    /** The draft of a conversation, or an empty text. */
+    fun draft(threadId: Long): String = drafts[threadId].orEmpty()
+
+    /** Keeps a draft; it is written to the database a moment after typing stops. */
+    fun setDraft(threadId: Long, text: String) {
+        if (drafts[threadId].orEmpty() == text) return
+        if (text.isEmpty()) drafts.remove(threadId) else drafts[threadId] = text
+        unsavedDrafts.add(threadId)
+        draftSave?.cancel()
+        draftSave = scope.launch(Dispatchers.IO) {
+            delay(1_500)
+            writeDrafts()
+        }
+    }
+
+    /** Writes drafts not yet saved at once, as when Still leaves the screen. */
+    fun saveDrafts() {
+        draftSave?.cancel()
+        scope.launch(Dispatchers.IO) { writeDrafts() }
+    }
+
+    private fun writeDrafts() {
+        for (id in unsavedDrafts.toList()) {
+            unsavedDrafts.remove(id)
+            runCatching { core().setDraft(id, drafts[id].orEmpty()) }
+                .onFailure { Log.w("StillClient", "Draft not saved: ${it.javaClass.simpleName}") }
+        }
     }
 
     // --- Attachments ---

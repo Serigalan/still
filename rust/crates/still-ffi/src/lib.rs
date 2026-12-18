@@ -298,6 +298,14 @@ pub struct FfiSharedContact {
     pub contact_id: Option<i64>,
 }
 
+/// What was typed but not sent in a conversation.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiDraft {
+    pub thread_id: i64,
+    pub body: String,
+}
+
 #[data]
 #[derive(Clone, Debug)]
 pub struct FfiReaction {
@@ -881,6 +889,20 @@ impl StillCore {
                 })
                 .collect(),
         }))
+    }
+
+    /// Every draft kept.
+    pub fn drafts(&self) -> Result<Vec<FfiDraft>, StillFfiError> {
+        let list = self.inner.drafts().map_err(to_ffi_err)?;
+        Ok(list
+            .into_iter()
+            .map(|(thread_id, body)| FfiDraft { thread_id, body })
+            .collect())
+    }
+
+    /// Keeps a draft across restarts; an empty text removes it.
+    pub fn set_draft(&self, thread_id: i64, body: String) -> Result<(), StillFfiError> {
+        self.inner.set_draft(thread_id, &body).map_err(to_ffi_err)
     }
 
     /// A view-once message was shown and closed: what it showed is deleted.
