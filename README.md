@@ -38,10 +38,16 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
 - Bold, italic, strikethrough, monospace and spoiler text; link previews, contact cards and
   view-once photos
 - Disappearing messages, including changing the timer
-- Photos, files and voice notes, both ways
+- Photos, files and voice notes, both ways; voice notes at 1×, 1.5× or 2×, one after the other
+- Forwarding messages and files to other conversations
+- Sending your location as a map link, and opening places others send in a map app
+- Drafts that are kept until sent, also across restarts
 - Polls: create them in groups, vote, see who voted for what, end your own
 - Voice calls, one to one and in groups, and call links (no video)
 - Groups: create, rename, add and remove members, leave
+- New conversations by phone number or username, also with people not in your contacts
+- Message requests: someone unknown who writes first is accepted, blocked or deleted, and
+  learns nothing until accepted; or block unknown people altogether
 - Notifications, typing indicators, read receipts
 - Mute, pin, archive, mark unread, block, safety numbers, search; a long press on a
   conversation offers the most common of these
