@@ -2,6 +2,8 @@ package com.kongeskog.still
 
 import android.content.Intent
 import android.net.Uri
+import com.kongeskog.still.bridge.RequestAnswer
+import com.kongeskog.still.ui.RequestChoice
 import com.kongeskog.still.bridge.FindResult
 import com.kongeskog.still.ui.looksLikeUsername
 import com.kongeskog.still.ui.FindUi
@@ -692,7 +694,7 @@ class MainActivity : ComponentActivity() {
                 if (archivedThreads != null) lastArchived = archivedThreads
                 val list = archivedThreads ?: return
                 val archivedItems = remember(list) {
-                    list.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, it.pinned) }
+                    list.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, it.pinned, it.request) }
                 }
                 ConversationListScreen(
                     archivedItems,
@@ -738,7 +740,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val threadItems = remember(threads) {
-                    threads.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, it.pinned) }
+                    threads.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, it.pinned, it.request) }
                 }
                 ConversationListScreen(
                     archived = archived, onArchived = { push(Nav.Archived) },
@@ -881,6 +883,7 @@ class MainActivity : ComponentActivity() {
             }
             is Nav.Message -> MessagePage(
                 client, top, settings, onBack = pop,
+                request = threads.firstOrNull { it.id == top.thread }?.request == true,
                 onReply = { editing = null; reply = top.thread to top.message; pop() },
                 onEdit = { reply = null; editing = top.thread to top.message; pop() },
                 onReactions = { push(Nav.Reactions(top.message)) },
@@ -1271,7 +1274,7 @@ class MainActivity : ComponentActivity() {
             }
             is Nav.SendCallLink -> {
                 val threadItems = remember(threads) {
-                    threads.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread) }
+                    threads.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, request = it.request) }
                 }
                 SendCallLinkPickerScreen(threadItems, onBack = pop) { threadId ->
                     client.enqueueText(threadId, top.url)
@@ -1644,7 +1647,8 @@ class MainActivity : ComponentActivity() {
                 }
             },
             onAttach = onAttach,
-            onVote = client::vote,
+            // Nothing goes to someone whose message request is open, not even a vote.
+            onVote = if (current.request) { _, _ -> } else client::vote,
             onPollVotes = onPollVotes,
             onLink = onLink,
             draft = client.draft(id),
@@ -1671,6 +1675,23 @@ class MainActivity : ComponentActivity() {
             } else null,
             onOpenCallLink = onOpenCallLink,
             onShowOnMap = { point -> showOnMap(point, onLink) },
+            onRequest = if (current.request) {
+                { choice ->
+                    lifecycleScope.launch {
+                        val answer = when (choice) {
+                            RequestChoice.Accept -> RequestAnswer.Accept
+                            RequestChoice.Block -> RequestAnswer.Block
+                            RequestChoice.Delete -> RequestAnswer.Delete
+                        }
+                        val done = client.answerRequest(id, answer)
+                        when {
+                            !done -> showNotice(getString(R.string.app_not_sent))
+                            choice == RequestChoice.Block -> { showNotice(getString(com.kongeskog.still.ui.R.string.request_blocked)); onBack() }
+                            choice == RequestChoice.Delete -> { showNotice(getString(com.kongeskog.still.ui.R.string.request_deleted)); onBack() }
+                        }
+                    }
+                }
+            } else null,
             onContactMessage = { messageId, index ->
                 messages.firstOrNull { it.id == messageId }?.contacts?.getOrNull(index)?.contactId?.let(onChatWith)
             },
@@ -1744,6 +1765,8 @@ class MainActivity : ComponentActivity() {
     private fun MessagePage(
         client: SignalClient, nav: Nav.Message, settings: Settings, onBack: () -> Unit, onReply: () -> Unit, onEdit: () -> Unit,
         onReactions: () -> Unit, onInfo: () -> Unit, onForward: () -> Unit,
+        /** The conversation is a message request: nothing may be sent to it yet. */
+        request: Boolean = false,
     ) {
         var loaded by remember(nav.message) { mutableStateOf(false) }
         var message by remember(nav.message) { mutableStateOf<com.kongeskog.still.bridge.ChatMessage?>(null) }
@@ -1770,6 +1793,7 @@ class MainActivity : ComponentActivity() {
             MessageActionsUi(
                 body = messagePreview(current), sent = fullTime(current.sentAt), status = status.takeIf { current.outgoing },
                 own = current.outgoing && current.status != MessageStatus.Failed,
+                canWrite = !request,
                 // Signal accepts edits for a day after sending.
                 canEdit = current.outgoing && current.body.isNotEmpty() && current.attachments.isEmpty() && current.poll == null && current.status != MessageStatus.Failed &&
                     System.currentTimeMillis() - current.sentAt < DateUtils.DAY_IN_MILLIS,
@@ -2106,6 +2130,7 @@ class MainActivity : ComponentActivity() {
             override fun largeText(on: Boolean) = client.update { it.copy(largeText = on) }
             override fun groupNotifications(on: Boolean) = client.update { it.copy(groupNotifications = on) }
             override fun callNotifications(on: Boolean) = client.update { it.copy(callNotifications = on) }
+            override fun blockUnknown(on: Boolean) = client.update { it.copy(blockUnknown = on) }
             override fun pageKeys(mode: PageKeysMode) = setPageKeys(mode)
             override fun accessibilitySettings() {
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -2141,6 +2166,7 @@ class MainActivity : ComponentActivity() {
                 readReceipts = settings.readReceipts, typingIndicators = settings.typingIndicators,
                 notifications = settings.notifications, preview = settings.preview.ordinal,
                 groupNotifications = settings.groupNotifications, callNotifications = settings.callNotifications,
+                blockUnknown = settings.blockUnknown,
                 ringtoneLabel = when (ringtoneSel.mode) {
                     CallRingtones.MODE_SILENT -> getString(com.kongeskog.still.ui.R.string.silent)
                     CallRingtones.MODE_SYSTEM -> ringtoneSel.label ?: getString(com.kongeskog.still.ui.R.string.system_default)

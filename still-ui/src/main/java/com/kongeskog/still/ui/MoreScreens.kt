@@ -316,6 +316,8 @@ data class SettingsUi(
     val keyCatchers: List<String> = emptyList(),
     val groupNotifications: Boolean = true,
     val callNotifications: Boolean = true,
+    /** Messages and calls from people neither among the contacts nor accepted are dropped. */
+    val blockUnknown: Boolean = false,
 )
 
 interface SettingsActions {
@@ -331,6 +333,7 @@ interface SettingsActions {
     fun pageKeys(mode: PageKeysMode)
     fun groupNotifications(on: Boolean)
     fun callNotifications(on: Boolean)
+    fun blockUnknown(on: Boolean)
     /** Opens the phone's accessibility settings, where such apps are turned off. */
     fun accessibilitySettings()
     fun checks()
@@ -421,6 +424,7 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                 SettingsPage.Privacy -> {
                     SwitchRow(stringResource(R.string.read_receipts), state.readReceipts, actions::readReceipts)
                     SwitchRow(stringResource(R.string.typing_indicators), state.typingIndicators, actions::typingIndicators)
+                    SwitchRow(stringResource(R.string.block_unknown), state.blockUnknown, actions::blockUnknown)
                 }
                 SettingsPage.Notifications -> {
                     SwitchRow(stringResource(R.string.notifications), state.notifications, actions::notifications)

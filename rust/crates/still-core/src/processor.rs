@@ -11,6 +11,8 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use prost::Message as _;
 use still_signal::calling::call_link_room_id_b64;
 use still_signal::cipher::parse_service_id;
@@ -134,6 +136,10 @@ impl EnvelopeProcessor {
                         sync.content.as_ref()
                     {
                         self.apply_view_once_open(&dao, open)?;
+                    } else if let Some(sync_message::Content::MessageRequestResponse(answer)) =
+                        sync.content.as_ref()
+                    {
+                        self.apply_request_answer(&dao, answer)?;
                     } else if let Some(sync_message::Content::CallLinkUpdate(clu)) =
                         sync.content.as_ref()
                         && let Some(root_key) = clu.root_key.as_deref()
@@ -192,6 +198,11 @@ impl EnvelopeProcessor {
             let Some(thread) = dao.thread(thread_id)? else {
                 return Ok(None);
             };
+            if let Some(rid) = thread.recipient_id {
+                dao.accept_recipient(rid)?;
+            } else {
+                dao.drop_request(thread_id)?;
+            }
             let quoted = match reply_to {
                 Some(mid) => dao.message(mid)?,
                 None => None,
@@ -367,11 +378,11 @@ impl EnvelopeProcessor {
             dao.set_recipient_profile_key(sender, pk)?;
         }
         let thread = match message.group_v2.as_ref() {
-            Some(gv2) => match group_thread(dao, gv2)? {
-                Some(tid) => tid,
-                None => return Ok(None),
-            },
-            None => direct_thread(dao, sender)?,
+            Some(gv2) => group_thread(dao, gv2)?,
+            None => conversation_with(dao, sender)?,
+        };
+        let Some(thread) = thread else {
+            return Ok(None);
         };
         if dao.thread(thread)?.is_some_and(|t| t.blocked) {
             return Ok(None);
@@ -438,6 +449,10 @@ impl EnvelopeProcessor {
                 &dest.service_id_string(),
                 sent.destination_e164.as_deref(),
             )?;
+            // Writing to someone, on any device, accepts them, as in Signal.
+            if is_displayable(message, message.body.as_deref()) {
+                dao.accept_recipient(rid)?;
+            }
             direct_thread(dao, rid)?
         } else {
             return Ok(None);
@@ -680,6 +695,56 @@ impl EnvelopeProcessor {
         Ok(())
     }
 
+    /// Applies the answer to a message request given on another of the account's devices.
+    fn apply_request_answer(
+        &self,
+        dao: &ChatDao<'_>,
+        answer: &sync_message::MessageRequestResponse,
+    ) -> still_store::Result<()> {
+        use sync_message::message_request_response::Type;
+        let (thread, recipient) =
+            if let Some(gid) = answer.group_id.as_deref().filter(|g| !g.is_empty()) {
+                (
+                    dao.thread_by_group(&BASE64.encode(gid))?.map(|t| t.id),
+                    None,
+                )
+            } else if let Some(who) = parse_service_id(
+                answer.thread_aci.as_deref(),
+                answer.thread_aci_binary.as_deref(),
+            ) {
+                let rid = self.upsert_recipient(dao, &who.service_id_string(), None)?;
+                (dao.thread_by_recipient(rid)?.map(|t| t.id), Some(rid))
+            } else {
+                return Ok(());
+            };
+        let accept = matches!(answer.r#type(), Type::Accept);
+        let block = matches!(
+            answer.r#type(),
+            Type::Block | Type::BlockAndDelete | Type::BlockAndSpam
+        );
+        let delete = matches!(answer.r#type(), Type::Delete | Type::BlockAndDelete);
+        if accept && let Some(rid) = recipient {
+            dao.accept_recipient(rid)?;
+        }
+        let Some(thread) = thread else {
+            return Ok(());
+        };
+        if accept {
+            dao.drop_request(thread)?;
+            dao.set_blocked(thread, false)?;
+        }
+        if block {
+            dao.drop_request(thread)?;
+            dao.set_blocked(thread, true)?;
+        }
+        if delete {
+            dao.delete_messages(thread)?;
+            clean_up_orphans(dao)?;
+            dao.clear_thread(thread)?;
+        }
+        Ok(())
+    }
+
     fn record_call_offer(
         &self,
         dao: &ChatDao<'_>,
@@ -690,7 +755,9 @@ impl EnvelopeProcessor {
         now: i64,
     ) -> still_store::Result<Option<NewMessage>> {
         let rid = self.upsert_recipient(dao, sender_aci, sender_e164)?;
-        let thread = direct_thread(dao, rid)?;
+        let Some(thread) = conversation_with(dao, rid)? else {
+            return Ok(None);
+        };
         if dao.thread(thread)?.is_some_and(|t| t.blocked) {
             return Ok(None);
         }
@@ -945,6 +1012,28 @@ impl EnvelopeProcessor {
             expire_timer_version: 1,
         })
     }
+}
+
+/// The conversation a message or call from `sender` goes into, made if needed. Someone neither
+/// among the contacts nor accepted starts a message request. With "block unknown" on, nothing from
+/// such a person is kept, nor more from someone whose request is still open: None.
+fn conversation_with(dao: &ChatDao<'_>, sender: i64) -> still_store::Result<Option<i64>> {
+    let existing = dao.thread_by_recipient(sender)?;
+    let request = match &existing {
+        Some(t) => dao.is_request(t.id)?,
+        None => !dao.is_accepted(sender)?,
+    };
+    if request && dao.blocks_unknown()? {
+        return Ok(None);
+    }
+    if let Some(t) = existing {
+        return Ok(Some(t.id));
+    }
+    let id = direct_thread(dao, sender)?;
+    if request {
+        dao.mark_request(id)?;
+    }
+    Ok(Some(id))
 }
 
 fn direct_thread(dao: &ChatDao<'_>, recipient_id: i64) -> still_store::Result<i64> {
@@ -1831,6 +1920,157 @@ mod tests {
         let r = &receipts()[0];
         assert_eq!(r.delivered_at, Some(3100));
         assert_eq!(r.read_at, Some(3200));
+        drop(store);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn strangers_start_message_requests_until_accepted() {
+        let (store, path) = temp_store("requests");
+        let proc = EnvelopeProcessor::new(
+            store.clone(),
+            SELF.into(),
+            Arc::new(TestSink),
+            Arc::default(),
+        );
+        const CAROL: &str = "44444444-4444-4444-4444-444444444444";
+        const DAVE: &str = "55555555-5555-5555-5555-555555555555";
+        let text = |ts: u64| DataMessage {
+            timestamp: Some(ts),
+            body: Some(format!("Hello {ts}")),
+            ..Default::default()
+        };
+        let request_of = |aci: &str| {
+            store
+                .with_conn(|c| {
+                    let dao = ChatDao::new(c);
+                    let rid = dao.recipient_by_aci(aci)?.unwrap().id;
+                    let tid = dao.thread_by_recipient(rid)?.unwrap().id;
+                    Ok((tid, dao.is_request(tid)?))
+                })
+                .unwrap()
+        };
+        // Bob is among the contacts: no request.
+        store
+            .transaction(|c| {
+                let dao = ChatDao::new(c);
+                let rid = proc.upsert_recipient(&dao, BOB, None)?;
+                dao.set_recipient_name(rid, Some("Bob"))
+            })
+            .unwrap();
+        proc.process(&received(text(1000)), BOB, None)
+            .unwrap()
+            .unwrap();
+        assert!(!request_of(BOB).1);
+
+        // Alice is not: her conversation is a request, and stays one as she writes more.
+        proc.process(&received(text(1001)), ALICE, None)
+            .unwrap()
+            .unwrap();
+        proc.process(&received(text(1002)), ALICE, None)
+            .unwrap()
+            .unwrap();
+        let (alice_thread, open) = request_of(ALICE);
+        assert!(open);
+
+        // Accepted on the phone.
+        let answer = |aci: &str, kind: sync_message::message_request_response::Type| Content {
+            content: Some(content::Content::SyncMessage(SyncMessage {
+                content: Some(sync_message::Content::MessageRequestResponse(
+                    sync_message::MessageRequestResponse {
+                        thread_aci: Some(aci.into()),
+                        r#type: Some(kind as i32),
+                        ..Default::default()
+                    },
+                )),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        use sync_message::message_request_response::Type;
+        proc.process(&answer(ALICE, Type::Accept), SELF, None)
+            .unwrap();
+        assert_eq!(request_of(ALICE), (alice_thread, false));
+
+        // Carol's request is answered on the phone by blocking and deleting.
+        proc.process(&received(text(1003)), CAROL, None)
+            .unwrap()
+            .unwrap();
+        let (carol_thread, _) = request_of(CAROL);
+        proc.process(&answer(CAROL, Type::BlockAndDelete), SELF, None)
+            .unwrap();
+        let carol = store
+            .with_conn(|c| ChatDao::new(c).thread(carol_thread))
+            .unwrap()
+            .unwrap();
+        assert!(carol.blocked);
+        assert_eq!(request_of(CAROL), (carol_thread, false));
+        assert!(
+            store
+                .with_conn(|c| ChatDao::new(c).messages(carol_thread, 10))
+                .unwrap()
+                .is_empty()
+        );
+
+        // Writing to someone from the phone accepts them.
+        proc.process(&received(text(1004)), DAVE, None)
+            .unwrap()
+            .unwrap();
+        let transcript = Content {
+            content: Some(content::Content::SyncMessage(SyncMessage {
+                content: Some(sync_message::Content::Sent(sync_message::Sent {
+                    timestamp: Some(1005),
+                    destination_service_id: Some(DAVE.into()),
+                    message: Some(text(1005)),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        proc.process(&transcript, SELF, None).unwrap();
+        assert!(!request_of(DAVE).1);
+
+        // With "block unknown" on, a stranger's messages and calls leave no trace.
+        store
+            .with_conn(|c| {
+                still_store::account::AccountDao::new(c)
+                    .put_str(still_store::account::keys::SETTING_BLOCK_UNKNOWN, "true")
+            })
+            .unwrap();
+        const ERIN: &str = "66666666-6666-6666-6666-666666666666";
+        assert!(
+            proc.process(&received(text(1006)), ERIN, None)
+                .unwrap()
+                .is_none()
+        );
+        let offer = call_message::Offer {
+            id: Some(7),
+            r#type: Some(call_message::offer::Type::OfferAudioCall as i32),
+            ..Default::default()
+        };
+        let call = store
+            .transaction(|c| {
+                proc.record_call_offer(&ChatDao::new(c), &offer, ERIN, None, Some(1007), 1008)
+            })
+            .unwrap();
+        assert!(call.is_none());
+        let erin_thread = store
+            .with_conn(|c| {
+                let dao = ChatDao::new(c);
+                let rid = dao.recipient_by_aci(ERIN)?.unwrap().id;
+                dao.thread_by_recipient(rid)
+            })
+            .unwrap();
+        assert!(erin_thread.is_none());
+        // Those accepted still get through.
+        assert!(
+            proc.process(&received(text(1009)), ALICE, None)
+                .unwrap()
+                .is_some()
+        );
+
+        drop(proc);
         drop(store);
         cleanup(&path);
     }

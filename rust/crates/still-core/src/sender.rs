@@ -48,6 +48,7 @@ use crate::platform::{PlatformPower, WakeLockGuard};
 
 const GIVE_UP_AFTER_MS: i64 = 24 * 3600 * 1000;
 const FLAG_TIMER_UPDATE: u32 = 2;
+const FLAG_PROFILE_KEY_UPDATE: u32 = 4;
 const SEND_WAKELOCK_MS: u64 = 60_000;
 const MAX_MISMATCH_RETRIES: usize = 3;
 const NO_LINKED_DEVICES_CACHE_MS: i64 = 10 * 60 * 1000;
@@ -825,6 +826,71 @@ impl SendQueue {
             .deliver(auth_ws, unauth_ws, &thread, dm, None, None, &[])
             .await;
         Ok(())
+    }
+
+    /// Gives the person of a 1:1 conversation this account's profile key, so they see its name
+    /// and photo, as Signal does on accepting a message request.
+    pub async fn send_profile_key(
+        &self,
+        auth_ws: &ChatConnection,
+        unauth_ws: Option<&ChatConnection>,
+        thread: &ThreadRow,
+    ) {
+        if thread.recipient_id.is_none() {
+            return;
+        }
+        let Ok(mut dm) =
+            self.base_data_message(now_millis() as u64, thread.expire_timer.max(0) as u32)
+        else {
+            return;
+        };
+        dm.flags = Some(FLAG_PROFILE_KEY_UPDATE);
+        let _ = self
+            .deliver(auth_ws, unauth_ws, thread, dm, None, None, &[])
+            .await;
+    }
+
+    /// Tells the account's other devices how a message request was answered here.
+    pub async fn send_request_answer(
+        &self,
+        auth_ws: &ChatConnection,
+        thread: &ThreadRow,
+        answer: sync_message::message_request_response::Type,
+    ) {
+        let mut response = sync_message::MessageRequestResponse {
+            r#type: Some(answer as i32),
+            ..Default::default()
+        };
+        if let Some(gid) = thread.group_id.as_deref() {
+            let Ok(raw) = BASE64.decode(gid) else {
+                return;
+            };
+            response.group_id = Some(raw);
+        } else {
+            let aci = thread.recipient_id.and_then(|rid| {
+                self.store
+                    .with_conn(|c| ChatDao::new(c).recipient(rid))
+                    .ok()
+                    .flatten()
+                    .and_then(|r| r.aci)
+                    .and_then(|a| parse_aci(Some(&a), None))
+            });
+            let Some(aci) = aci else {
+                return;
+            };
+            response.thread_aci = Some(aci.service_id_string());
+            response.thread_aci_binary = Some(aci.service_id_binary());
+        }
+        let sync = Content {
+            content: Some(content::Content::SyncMessage(SyncMessage {
+                content: Some(sync_message::Content::MessageRequestResponse(response)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let _ = self
+            .send_sync_content(auth_ws, now_millis() as u64, &sync, false)
+            .await;
     }
 
     /// Sends a delivery receipt for a received message (second tick).

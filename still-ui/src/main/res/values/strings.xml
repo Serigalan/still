@@ -292,4 +292,15 @@
     <string name="find_failed">Signal did not answer. Try again later.</string>
     <string name="find_row">Number or username</string>
     <string name="find_query">Find “%1$s” on Signal</string>
+    <string name="request_label">Request</string>
+    <string name="request_title">%1$s wants to write to you</string>
+    <string name="request_hint">Until you accept, they do not see your profile or that you have read their messages.</string>
+    <string name="request_accept">Accept</string>
+    <string name="request_block">Block</string>
+    <string name="request_delete">Delete</string>
+    <string name="request_block_confirm">Tap to block</string>
+    <string name="request_delete_confirm">Tap to delete</string>
+    <string name="request_blocked">Blocked</string>
+    <string name="request_deleted">Conversation deleted</string>
+    <string name="block_unknown">Block unknown people</string>
 </resources>

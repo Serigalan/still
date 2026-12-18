@@ -51,6 +51,8 @@ pub mod keys {
     pub const PENDING_NAME: &str = "profile.pending_name";
     pub const SETTING_READ_RECEIPTS: &str = "setting.read_receipts";
     pub const SETTING_TYPING: &str = "setting.typing";
+    /// "true" when messages and calls from people not accepted are dropped unseen.
+    pub const SETTING_BLOCK_UNKNOWN: &str = "setting.block_unknown";
     pub const PENDING_IDENTITY_PREFIX: &str = "identity.pending.";
 }
 

@@ -292,4 +292,15 @@
     <string name="find_failed">Signal hat nicht geantwortet. Versuche es später noch einmal.</string>
     <string name="find_row">Nummer oder Benutzername</string>
     <string name="find_query">„%1$s“ bei Signal suchen</string>
+    <string name="request_label">Anfrage</string>
+    <string name="request_title">%1$s möchte dir schreiben</string>
+    <string name="request_hint">Bis du annimmst, sieht die Person weder dein Profil noch, dass du ihre Nachrichten gelesen hast.</string>
+    <string name="request_accept">Annehmen</string>
+    <string name="request_block">Blockieren</string>
+    <string name="request_delete">Löschen</string>
+    <string name="request_block_confirm">Tippen: blockieren</string>
+    <string name="request_delete_confirm">Tippen: löschen</string>
+    <string name="request_blocked">Blockiert</string>
+    <string name="request_deleted">Unterhaltung gelöscht</string>
+    <string name="block_unknown">Unbekannte blockieren</string>
 </resources>

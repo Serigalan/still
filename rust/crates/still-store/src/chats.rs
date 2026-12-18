@@ -73,6 +73,8 @@ pub struct ThreadListRow {
     pub aci: Option<String>,
     pub e164: Option<String>,
     pub name: Option<String>,
+    /// Someone unknown wrote first, and the conversation waits to be accepted, blocked or deleted.
+    pub request: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -507,7 +509,8 @@ impl<'a> ChatDao<'a> {
         let mut stmt = self.conn.prepare(
             "SELECT t.id, t.recipientId, t.groupId, t.title, t.lastMessageAt, t.snippet, t.unread,
                     t.expireTimer, t.canEdit, t.muted, t.pinned, t.blocked, t.archived,
-                    r.aci, r.e164, COALESCE(r.name, r.profileName) AS name
+                    r.aci, r.e164, COALESCE(r.name, r.profileName) AS name,
+                    EXISTS(SELECT 1 FROM message_request q WHERE q.threadId = t.id)
              FROM thread t
              LEFT JOIN recipient r ON r.id = t.recipientId
              WHERE t.archived = ?1 AND (t.lastMessageAt > 0 OR t.groupId IS NOT NULL OR t.pinned != 0)
@@ -1110,6 +1113,92 @@ impl<'a> ChatDao<'a> {
             )?;
         }
         Ok(())
+    }
+
+    /// Whether messages and calls from people not accepted are dropped unseen.
+    pub fn blocks_unknown(&self) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT value FROM key_value WHERE `key` = ?1",
+                [crate::account::keys::SETTING_BLOCK_UNKNOWN],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .as_deref()
+            == Some("true"))
+    }
+
+    /// True while the conversation waits to be accepted, blocked or deleted.
+    pub fn is_request(&self, thread_id: i64) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM message_request WHERE threadId = ?1)",
+            [thread_id],
+            |r| r.get::<_, i32>(0),
+        )? != 0)
+    }
+
+    /// Marks a conversation as a message request: someone unknown wrote first.
+    pub fn mark_request(&self, thread_id: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO message_request (threadId) VALUES (?1)",
+            [thread_id],
+        )?;
+        Ok(())
+    }
+
+    /// Takes the request mark off a conversation without accepting anyone, as when blocking.
+    pub fn drop_request(&self, thread_id: i64) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM message_request WHERE threadId = ?1",
+            [thread_id],
+        )?;
+        Ok(())
+    }
+
+    /// Accepts someone: their conversation is no longer a request, and a new one will not be.
+    /// Returns true if their conversation was a request until now.
+    pub fn accept_recipient(&self, recipient_id: i64) -> Result<bool> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO accepted_recipient (recipientId) VALUES (?1)",
+            [recipient_id],
+        )?;
+        Ok(self.conn.execute(
+            "DELETE FROM message_request
+             WHERE threadId IN (SELECT id FROM thread WHERE recipientId = ?1)",
+            [recipient_id],
+        )? > 0)
+    }
+
+    /// Whether someone may write without their conversation becoming a request: they are among
+    /// the contacts, or were accepted here or on another device.
+    pub fn is_accepted(&self, recipient_id: i64) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM accepted_recipient WHERE recipientId = ?1)
+                 OR EXISTS(SELECT 1 FROM recipient WHERE id = ?1 AND name IS NOT NULL)",
+            [recipient_id],
+            |r| r.get::<_, i32>(0),
+        )? != 0)
+    }
+
+    /// The messages others sent in a conversation, for read receipts owed once it is accepted.
+    pub fn received_messages(&self, thread_id: i64) -> Result<Vec<UnreadRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.id, m.sentAt, r.aci
+             FROM message m
+             JOIN recipient r ON r.id = m.senderId
+             WHERE m.threadId = ?1 AND m.kind = 0 AND m.unread = 0",
+        )?;
+        let rows = stmt
+            .query_map([thread_id], |r| {
+                Ok(UnreadRow {
+                    id: r.get(0)?,
+                    sent_at: r.get(1)?,
+                    sender_aci: r.get(2)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Every draft kept, by conversation.
@@ -1869,7 +1958,8 @@ impl<'a> ChatDao<'a> {
             .query_row(
                 "SELECT t.id, t.recipientId, t.groupId, t.title, t.lastMessageAt, t.snippet, t.unread,
                         t.expireTimer, t.canEdit, t.muted, t.pinned, t.blocked, t.archived,
-                        r.aci, r.e164, COALESCE(r.name, r.profileName) AS name
+                        r.aci, r.e164, COALESCE(r.name, r.profileName) AS name,
+                        EXISTS(SELECT 1 FROM message_request q WHERE q.threadId = t.id)
                  FROM thread t
                  LEFT JOIN recipient r ON r.id = t.recipientId
                  WHERE t.id = ?1",
@@ -2101,5 +2191,6 @@ fn row_to_thread_list(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadListRow> 
         aci: r.get(13)?,
         e164: r.get(14)?,
         name: r.get(15)?,
+        request: r.get::<_, i32>(16)? != 0,
     })
 }

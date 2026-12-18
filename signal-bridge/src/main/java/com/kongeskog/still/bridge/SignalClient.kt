@@ -76,6 +76,8 @@ data class ThreadSummary(
     val pinned: Boolean = false,
     val blocked: Boolean = false,
     val archived: Boolean = false,
+    /** Someone unknown wrote first; nothing goes to them until the request is answered. */
+    val request: Boolean = false,
 )
 
 /** A message found by [SignalClient.search]. */
@@ -95,6 +97,8 @@ data class Settings(
     val groupNotifications: Boolean = true,
     /** Incoming calls ring. Off, a call goes unanswered and is only reported as missed. */
     val callNotifications: Boolean = true,
+    /** Messages and calls from people neither among the contacts nor accepted are dropped unseen. */
+    val blockUnknown: Boolean = false,
 )
 
 enum class Preview { NameAndMessage, NameOnly, Nothing }
@@ -140,6 +144,9 @@ data class LinkPreview(val url: String, val title: String?, val description: Str
 
 /** A contact card in a message; [contactId] is someone Still knows on Signal with one of its numbers. */
 data class SharedContact(val name: String, val numbers: List<String>, val contactId: Long?)
+
+/** How a message request is answered; the order is the core's. */
+enum class RequestAnswer { Accept, Block, Delete }
 
 /** What looking someone up by number or username found. */
 sealed interface FindResult {
@@ -951,6 +958,11 @@ class SignalClient private constructor(private val context: Context) {
         scope.launch(Dispatchers.IO) { core().setPinned(threadId, pinned) }
     }
 
+    /** Answers a message request. */
+    suspend fun answerRequest(threadId: Long, answer: RequestAnswer) = withContext(Dispatchers.IO) {
+        runCatching { core().answerRequest(threadId, answer.ordinal) }.isSuccess
+    }
+
     fun setBlocked(threadId: Long, blocked: Boolean) {
         scope.launch(Dispatchers.IO) { core().setBlocked(threadId, blocked) }
     }
@@ -1097,7 +1109,7 @@ class SignalClient private constructor(private val context: Context) {
     private fun FfiThreadSummary.toKotlin() = ThreadSummary(
         id = id, title = title, snippet = snippet, time = time, unread = unread,
         isGroup = isGroup, isSelf = isSelf, expireTimer = expireTimer, canEdit = canEdit,
-        muted = muted, pinned = pinned, blocked = blocked, archived = archived,
+        muted = muted, pinned = pinned, blocked = blocked, archived = archived, request = request,
     )
 
     private fun FfiSettings.toKotlin() = Settings(
@@ -1109,6 +1121,7 @@ class SignalClient private constructor(private val context: Context) {
         largeText = largeText,
         groupNotifications = groupNotifications,
         callNotifications = callNotifications,
+        blockUnknown = blockUnknown,
     )
 
     private fun Settings.toFfi() = FfiSettings(
@@ -1120,6 +1133,7 @@ class SignalClient private constructor(private val context: Context) {
         largeText = largeText,
         groupNotifications = groupNotifications,
         callNotifications = callNotifications,
+        blockUnknown = blockUnknown,
     )
 
     companion object {

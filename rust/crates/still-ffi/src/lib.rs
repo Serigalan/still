@@ -127,6 +127,7 @@ pub struct FfiSettings {
     pub large_text: bool,
     pub group_notifications: bool,
     pub call_notifications: bool,
+    pub block_unknown: bool,
 }
 
 /// Translations of [`Labels`]; templates contain one `{}`.
@@ -188,6 +189,7 @@ pub struct FfiThreadSummary {
     pub pinned: bool,
     pub blocked: bool,
     pub archived: bool,
+    pub request: bool,
 }
 
 #[data]
@@ -803,6 +805,7 @@ impl StillCore {
             large_text: s.large_text,
             group_notifications: s.group_notifications,
             call_notifications: s.call_notifications,
+            block_unknown: s.block_unknown,
         })
     }
 
@@ -817,6 +820,7 @@ impl StillCore {
                 large_text: settings.large_text,
                 group_notifications: settings.group_notifications,
                 call_notifications: settings.call_notifications,
+                block_unknown: settings.block_unknown,
             })
             .map_err(to_ffi_err)
     }
@@ -1109,6 +1113,19 @@ impl StillCore {
     pub fn set_blocked(&self, thread_id: i64, blocked: bool) -> Result<(), StillFfiError> {
         self.inner
             .set_blocked(thread_id, blocked)
+            .map_err(to_ffi_err)
+    }
+
+    /// Answers a message request: 0 accept, 1 block, 2 delete.
+    pub fn answer_request(&self, thread_id: i64, answer: i32) -> Result<(), StillFfiError> {
+        use still_core::engine::RequestAnswer;
+        let answer = match answer {
+            0 => RequestAnswer::Accept,
+            1 => RequestAnswer::Block,
+            _ => RequestAnswer::Delete,
+        };
+        self.inner
+            .answer_request(thread_id, answer)
             .map_err(to_ffi_err)
     }
 
@@ -1583,6 +1600,7 @@ fn map_thread(t: still_core::engine::ThreadSummary) -> FfiThreadSummary {
         pinned: t.pinned,
         blocked: t.blocked,
         archived: t.archived,
+        request: t.request,
     }
 }
 

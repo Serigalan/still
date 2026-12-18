@@ -285,6 +285,12 @@ CREATE TABLE IF NOT EXISTS `draft` (
     `threadId` INTEGER PRIMARY KEY NOT NULL,
     `body` TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS `message_request` (
+    `threadId` INTEGER PRIMARY KEY NOT NULL
+);
+CREATE TABLE IF NOT EXISTS `accepted_recipient` (
+    `recipientId` INTEGER PRIMARY KEY NOT NULL
+);
 "#;
 
 /// All 17 application tables present in Still Room schema v12.

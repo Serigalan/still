@@ -85,6 +85,7 @@ class DemoActivity : ComponentActivity() {
             override fun accessibilitySettings() = Unit
             override fun groupNotifications(on: Boolean) = Unit
             override fun callNotifications(on: Boolean) = Unit
+            override fun blockUnknown(on: Boolean) = Unit
             override fun checks() = Unit
             override fun transferHistory() = Unit
             override fun makeMain() = Unit

@@ -599,6 +599,8 @@ impl Directory {
                 let id = upsert_recipient(&dao, &aci.service_id_string(), c.number.as_deref())?;
                 if let Some(name) = c.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                     dao.set_recipient_name(id, Some(name))?;
+                    // Someone among the contacts writes without a message request.
+                    dao.accept_recipient(id)?;
                 }
                 count += 1;
             }
@@ -1114,8 +1116,13 @@ pub fn apply_storage_records(
                         .as_ref()
                         .and_then(|n| join_name(&n.given, &n.family));
                     let sys = join_name(&c.system_given_name, &c.system_family_name);
-                    if let Some(display) = nick.or(sys) {
-                        dao.set_recipient_name(id, Some(&display))?;
+                    let display = nick.or(sys);
+                    if let Some(display) = display.as_deref() {
+                        dao.set_recipient_name(id, Some(display))?;
+                    }
+                    // Accepted on another device, or named by the user there.
+                    if c.whitelisted || display.is_some() {
+                        dao.accept_recipient(id)?;
                     }
                     if let Some(profile) = join_name(&c.given_name, &c.family_name) {
                         dao.set_profile_name_if_missing(id, &profile)?;

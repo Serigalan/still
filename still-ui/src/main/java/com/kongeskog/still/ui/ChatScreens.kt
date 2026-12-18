@@ -102,7 +102,11 @@ import com.mudita.mmd.components.text_field.TextFieldMMD
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-data class ThreadItem(val id: Long, val title: String, val snippet: String, val time: String, val unread: Int, val pinned: Boolean = false)
+data class ThreadItem(
+    val id: Long, val title: String, val snippet: String, val time: String, val unread: Int, val pinned: Boolean = false,
+    /** Someone unknown wrote first, and the conversation waits to be accepted. */
+    val request: Boolean = false,
+)
 
 /** The conversation list, laid out like the list in Messages. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -161,8 +165,9 @@ fun ConversationListScreen(
                             if (unread) Box(Modifier.padding(end = 6.dp).size(10.dp).background(Color.Black, CircleShape))
                             TextMMD(thread.time, style = MaterialTheme.typography.bodySmall)
                         }
+                        val snippet = if (thread.request) "${stringResource(R.string.request_label)} · ${thread.snippet}" else thread.snippet
                         TextMMD(
-                            thread.snippet, style = MaterialTheme.typography.bodyMedium, fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
+                            snippet, style = MaterialTheme.typography.bodyMedium, fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -296,6 +301,8 @@ fun ConversationScreen(
     onViewOnce: (Long) -> Unit = {},
     /** Opens a place a message links to in a map app; null shows no map button. */
     onShowOnMap: ((GeoPoint) -> Unit)? = null,
+    /** Set while the conversation is a message request: its answer takes the composer's place. */
+    onRequest: ((RequestChoice) -> Unit)? = null,
     /** How fast voice notes play, and the button that changes it while one plays. */
     voiceSpeed: Float = 1f,
     onVoiceSpeed: () -> Unit = {},
@@ -446,7 +453,9 @@ fun ConversationScreen(
             }
         }
         HorizontalDividerMMD()
-        if (onSend == null) {
+        if (onRequest != null) {
+            RequestBar(title, onRequest)
+        } else if (onSend == null) {
             Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                 TextMMD(stringResource(R.string.sending_is_off_in_settings), style = MaterialTheme.typography.bodyMedium)
             }
@@ -471,6 +480,34 @@ fun ConversationScreen(
             }
         }
         HorizontalDividerMMD()
+    }
+}
+
+/** How a message request is answered. */
+enum class RequestChoice { Accept, Block, Delete }
+
+/**
+ * The answer to a message request, where the composer would be. Blocking and deleting take a
+ * second tap, since neither can be taken back here.
+ */
+@Composable
+private fun RequestBar(name: String, onAnswer: (RequestChoice) -> Unit) {
+    var confirming by remember(name) { mutableStateOf<RequestChoice?>(null) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextMMD(stringResource(R.string.request_title, name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        TextMMD(stringResource(R.string.request_hint), style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                RequestChoice.Block to (R.string.request_block to R.string.request_block_confirm),
+                RequestChoice.Delete to (R.string.request_delete to R.string.request_delete_confirm),
+            ).forEach { (choice, labels) ->
+                val sure = confirming == choice
+                val text = stringResource(if (sure) labels.second else labels.first)
+                val tap = { if (sure) onAnswer(choice) else confirming = choice }
+                if (sure) PrimaryButton(text, Modifier.weight(1f), onClick = tap) else SecondaryButton(text, Modifier.weight(1f), onClick = tap)
+            }
+        }
+        PrimaryButton(stringResource(R.string.request_accept), Modifier.fillMaxWidth()) { onAnswer(RequestChoice.Accept) }
     }
 }
 

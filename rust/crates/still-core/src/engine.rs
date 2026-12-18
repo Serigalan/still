@@ -91,6 +91,9 @@ pub struct AppSettings {
     pub group_notifications: bool,
     /// Whether incoming calls ring. Off, a call goes unanswered and is only reported as missed.
     pub call_notifications: bool,
+    /// Whether messages and calls from people neither among the contacts nor accepted are
+    /// dropped unseen, instead of arriving as a message request.
+    pub block_unknown: bool,
 }
 
 impl Default for AppSettings {
@@ -104,6 +107,7 @@ impl Default for AppSettings {
             large_text: false,
             group_notifications: true,
             call_notifications: true,
+            block_unknown: false,
         }
     }
 }
@@ -128,6 +132,8 @@ pub struct ThreadSummary {
     pub pinned: bool,
     pub blocked: bool,
     pub archived: bool,
+    /// Someone unknown wrote first; nothing is sent to them until the request is answered.
+    pub request: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -329,6 +335,17 @@ fn normalize_e164(number: &str) -> String {
     } else {
         format!("+{digits}")
     }
+}
+
+/// How a message request is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestAnswer {
+    /// They may write; they get this account's profile and read receipts from now on.
+    Accept,
+    /// Nothing more from them arrives, and calls from them do not ring.
+    Block,
+    /// The conversation goes; if they write again, it is a request again.
+    Delete,
 }
 
 /// What looking someone up by number or username found.
@@ -926,6 +943,10 @@ impl StillEngine {
                 } else {
                     "false"
                 },
+            )?;
+            acct.put_str(
+                keys::SETTING_BLOCK_UNKNOWN,
+                if next.block_unknown { "true" } else { "false" },
             )?;
             Ok(())
         })?;
@@ -1773,7 +1794,13 @@ impl StillEngine {
         let (unread, was_marked) = self.store.transaction(|conn| {
             let dao = ChatDao::new(conn);
             let was_marked = dao.is_marked_unread(thread_id)?;
-            Ok((dao.mark_thread_read(thread_id, now_millis())?, was_marked))
+            let mut unread = dao.mark_thread_read(thread_id, now_millis())?;
+            // Who wrote a message request learns nothing until it is accepted; the read
+            // receipts follow then.
+            if dao.is_request(thread_id)? {
+                unread.clear();
+            }
+            Ok((unread, was_marked))
         })?;
         self.events.on_data_changed();
         if was_marked {
@@ -1999,6 +2026,74 @@ impl StillEngine {
         self.store
             .with_conn(|c| ChatDao::new(c).set_blocked(thread_id, blocked))?;
         self.events.on_data_changed();
+        Ok(())
+    }
+
+    /// Answers a message request, here and on the account's other devices. Accepting gives the
+    /// person this account's profile and the read receipts held back until now.
+    pub fn answer_request(&self, thread_id: i64, answer: RequestAnswer) -> Result<()> {
+        use still_signal::proto::signalservice::sync_message::message_request_response::Type;
+        let (thread, owed) = self.store.transaction(|c| {
+            let dao = ChatDao::new(c);
+            let Some(thread) = dao.thread(thread_id)? else {
+                return Ok((None, Vec::new()));
+            };
+            let mut owed = Vec::new();
+            match answer {
+                RequestAnswer::Accept => {
+                    match thread.recipient_id {
+                        Some(rid) => {
+                            dao.accept_recipient(rid)?;
+                        }
+                        None => dao.drop_request(thread_id)?,
+                    }
+                    dao.set_blocked(thread_id, false)?;
+                    owed = dao.received_messages(thread_id)?;
+                }
+                RequestAnswer::Block => {
+                    dao.drop_request(thread_id)?;
+                    dao.set_blocked(thread_id, true)?;
+                }
+                // The mark stays, so that more from them is a request again.
+                RequestAnswer::Delete => {}
+            }
+            Ok((Some(thread), owed))
+        })?;
+        let Some(thread) = thread else {
+            return Ok(());
+        };
+        if answer == RequestAnswer::Delete {
+            self.processor_or_adhoc()?.clear_conversation(thread_id)?;
+        }
+        self.events.on_data_changed();
+        let Some(sess) = self.running_session() else {
+            return Ok(());
+        };
+        let transport = Arc::clone(&self.transport);
+        self.runtime.spawn(async move {
+            let Some(auth_ws) = sess.receive_loop.active_connection().await else {
+                return;
+            };
+            let kind = match answer {
+                RequestAnswer::Accept => Type::Accept,
+                RequestAnswer::Block => Type::Block,
+                RequestAnswer::Delete => Type::Delete,
+            };
+            sess.send_queue
+                .send_request_answer(&auth_ws, &thread, kind)
+                .await;
+            if answer == RequestAnswer::Accept {
+                let unauth = get_or_connect_unauth(&transport, &sess.unauth_ws).await;
+                sess.send_queue
+                    .send_profile_key(&auth_ws, unauth.as_deref(), &thread)
+                    .await;
+                if !owed.is_empty() {
+                    sess.send_queue
+                        .send_read(&auth_ws, unauth.as_deref(), &owed)
+                        .await;
+                }
+            }
+        });
         Ok(())
     }
 
@@ -2384,6 +2479,9 @@ impl StillEngine {
                 let Some(thread) = dao.thread_by_recipient(rec.id)? else {
                     return Ok(None);
                 };
+                // As in Signal, a call from someone whose message request is open does not ring;
+                // it shows in the request as missed.
+                let blocked = thread.blocked || dao.is_request(thread.id)?;
                 let name = rec
                     .name
                     .or(rec.profile_name)
@@ -2393,7 +2491,7 @@ impl StillEngine {
                     aci: aci.to_owned(),
                     thread_id: thread.id,
                     name,
-                    blocked: thread.blocked,
+                    blocked,
                 }))
             })
             .map_err(Into::into)
@@ -3177,6 +3275,8 @@ fn read_settings(store: &StillStore) -> Result<AppSettings> {
                 acct.get_string(SETTING_GROUP_NOTIFICATIONS)?.as_deref() != Some("false");
             let call_notifications =
                 acct.get_string(SETTING_CALL_NOTIFICATIONS)?.as_deref() != Some("false");
+            let block_unknown =
+                acct.get_string(keys::SETTING_BLOCK_UNKNOWN)?.as_deref() == Some("true");
             Ok(AppSettings {
                 read_receipts: rr,
                 typing_indicators: typing,
@@ -3186,6 +3286,7 @@ fn read_settings(store: &StillStore) -> Result<AppSettings> {
                 large_text,
                 group_notifications,
                 call_notifications,
+                block_unknown,
             })
         })
         .map_err(Into::into)
@@ -3243,6 +3344,7 @@ fn map_thread_summary(
         pinned: row.pinned,
         blocked: row.blocked,
         archived: row.archived,
+        request: row.request,
     }
 }
 
