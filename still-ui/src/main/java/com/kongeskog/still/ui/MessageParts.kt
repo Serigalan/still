@@ -253,7 +253,7 @@ fun ReactionsScreen(reactions: List<ReactionUi>, onBack: () -> Unit) {
     val list = rememberLazyListState()
     PagedByKeys(list)
     Screen(stringResource(R.string.reactions), onBack) {
-        LazyColumn(Modifier.fillMaxSize(), state = list) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(list), state = list) {
             items(reactions.size) { i ->
                 val r = reactions[i]
                 ListRow(r.name) { TextMMD(r.emoji, style = MaterialTheme.typography.headlineSmall) }
@@ -276,7 +276,7 @@ fun MessageInfoScreen(state: MessageInfoUi, onBack: () -> Unit) {
     val list = rememberLazyListState()
     PagedByKeys(list)
     Screen(stringResource(R.string.message_info), onBack) {
-        LazyColumn(Modifier.fillMaxSize(), state = list) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(list), state = list) {
             items(state.times.size) { i ->
                 val (label, time) = state.times[i]
                 ListRow(label, time, bold = false)

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
@@ -75,7 +74,7 @@ fun ContactsScreen(
         )
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
             if (onNewGroup != null && query.isBlank()) item(key = "group") { NavRow(stringResource(R.string.new_group), onClick = onNewGroup) }
             if (onCallLinks != null && query.isBlank()) item(key = "call_links") { NavRow(stringResource(R.string.call_links), onClick = onCallLinks) }
             if (onFind != null && typed.isEmpty()) {
@@ -111,7 +110,7 @@ fun NewGroupScreen(contacts: List<ContactItem>, busy: Boolean, onBack: () -> Uni
         )
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = pageList) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(pageList), state = pageList) {
             items(contacts.size, key = { contacts[it].id }) { i ->
                 val contact = contacts[i]
                 ChoiceRow(contact.name, contact.id in picked) { picked = if (contact.id in picked) picked - contact.id else picked + contact.id }
@@ -152,7 +151,7 @@ fun DetailsScreen(
     Screen(state.title, onBack, state.label) {
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
             item {
                 NavRow(stringResource(R.string.send_file), onClick = onSendFile)
                 if (state.isGroup && state.canEdit) NavRow(stringResource(R.string.group_name), state.title, onRename)
@@ -214,7 +213,7 @@ fun SearchScreen(results: List<SearchItem>, onBack: () -> Unit, onQuery: (String
         )
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
             items(results.size, key = { results[it].messageId }) { i ->
                 val hit = results[i]
                 ListRow(hit.title, hit.body, onClick = { onOpen(hit.threadId) }) { TextMMD(hit.time, style = MaterialTheme.typography.bodySmall) }
@@ -231,7 +230,7 @@ fun TimerScreen(current: Int, format: (Int) -> String, onBack: () -> Unit, onPic
     Screen(stringResource(R.string.disappearing_messages), onBack) {
         val pageScroll = rememberScrollState()
         PagedByKeys(pageScroll)
-        Column(Modifier.fillMaxSize().verticalScroll(pageScroll)) {
+        Column(Modifier.fillMaxSize().pagedScroll(pageScroll)) {
             (TIMER_CHOICES + current).distinct().sorted().forEach { seconds ->
                 ChoiceRow(format(seconds), seconds == current) { onPick(seconds) }
             }
@@ -380,7 +379,7 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
     Screen(title, onBack) {
         val pageScroll = rememberScrollState()
         PagedByKeys(pageScroll)
-        Column(Modifier.fillMaxSize().verticalScroll(pageScroll)) {
+        Column(Modifier.fillMaxSize().pagedScroll(pageScroll)) {
             when (page) {
                 SettingsPage.Main -> {
                     NavRow(stringResource(R.string.account), state.number) { onOpen(SettingsPage.Account) }
@@ -531,7 +530,9 @@ fun CallLinksScreen(
     Screen(stringResource(R.string.call_links), onBack, actions = {
         BarPrimary(Icons.Plus, stringResource(R.string.new_call_link), onCreate)
     }) {
-        LazyColumn(Modifier.fillMaxSize()) {
+        val pageList = rememberLazyListState()
+        PagedByKeys(pageList)
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
             item(key = "open_link") {
                 NavRow(stringResource(R.string.open_call_link), onClick = onOpenLink)
             }
@@ -672,7 +673,7 @@ fun CallLinkDetailsScreen(
     var confirmingDelete by remember(link.roomId) { mutableStateOf(false) }
     val title = link.name.ifBlank { stringResource(R.string.signal_call) }
     Screen(title, onBack, label = stringResource(R.string.call_link)) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().pagedScroll(rememberScrollState())) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -844,7 +845,9 @@ fun SendCallLinkPickerScreen(
     onPick: (Long) -> Unit,
 ) {
     Screen(stringResource(R.string.send_call_link_to), onBack) {
-        LazyColumn(Modifier.fillMaxSize()) {
+        val pageList = rememberLazyListState()
+        PagedByKeys(pageList)
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
             items(threads.size, key = { threads[it].id }) { i ->
                 val t = threads[i]
                 ListRow(t.title, onClick = { onPick(t.id) })

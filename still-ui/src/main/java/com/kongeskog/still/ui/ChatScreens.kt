@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -137,7 +136,7 @@ fun ConversationListScreen(
             }
             val pageList = rememberLazyListState()
             PagedByKeys(pageList)
-            LazyColumn(Modifier.fillMaxSize(), state = pageList) {
+            LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
                 items(threads.size, key = { threads[it].id }) { i ->
                     val thread = threads[i]
                     val unread = thread.unread > 0
@@ -402,7 +401,7 @@ fun ConversationScreen(
                 Spacer(Modifier.fillMaxSize().then(tapToDismiss))
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().then(tapToDismiss),
+                    modifier = Modifier.fillMaxSize().then(tapToDismiss).pagedSwipe(list, reversed = true),
                     state = list,
                     // Laid out from the newest message up, so that it stays in view when the keyboard
                     // opens, a photo finishes loading or a reaction arrives.
@@ -835,7 +834,7 @@ private fun MentionPicker(names: List<String>, room: androidx.compose.ui.unit.Dp
     Column(modifier.fillMaxWidth().background(Color.White)) {
         // Set off from the messages, unless it fills their room: the header's rule is there already.
         if (56.dp * rows + 1.dp * rows < room) HorizontalDividerMMD()
-        Column(Modifier.fillMaxWidth().heightIn(max = 224.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 224.dp).pagedScroll(rememberScrollState())) {
             names.forEachIndexed { index, name ->
                 if (index > 0) DottedDivider()
                 Row(
@@ -1036,7 +1035,7 @@ fun MessageScreen(
     val scroll = rememberScrollState()
     PagedByKeys(scroll)
     Screen(stringResource(R.string.message), onBack, label = listOfNotNull(state.sent, state.status).joinToString(" · ")) {
-      Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+      Column(Modifier.fillMaxSize().pagedScroll(scroll)) {
         TextMMD(state.body, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         HorizontalDividerMMD(thickness = 1.dp)
         if (state.canWrite) {
@@ -1082,7 +1081,7 @@ fun PollVotesScreen(state: PollVotesUi, onBack: () -> Unit, onEnd: () -> Unit) {
     Screen(stringResource(if (state.ended) R.string.poll_results else R.string.poll_details), onBack) {
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
             item {
                 TextMMD(stringResource(R.string.question), Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp), style = MaterialTheme.typography.bodySmall)
                 TextMMD(state.question, Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -1169,7 +1168,7 @@ fun NewPollScreen(onBack: () -> Unit, onSend: (question: String, options: List<S
     Screen(stringResource(R.string.create_poll), onBack) {
         val pageScroll = rememberScrollState()
         PagedByKeys(pageScroll)
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(pageScroll)) {
+        Column(Modifier.weight(1f).fillMaxWidth().pagedScroll(pageScroll)) {
             PollField(question, stringResource(R.string.question)) { question = it }
             options.forEachIndexed { i, text ->
                 PollField(text, stringResource(R.string.option_n, i + 1)) { changed ->
@@ -1348,7 +1347,9 @@ fun CallScreen(
             }
 
             var confirmingRemove by remember(state.participants) { mutableStateOf<Long?>(null) }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            val people = rememberLazyListState()
+            PagedByKeys(people)
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(people), state = people) {
                 if (state.waitingForApproval) {
                     item(key = "waiting_approval") {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 28.dp)) {
@@ -1510,7 +1511,7 @@ fun CallAudioScreen(options: List<CallAudioOption>, selectedId: Int, onSelect: (
     Screen(stringResource(R.string.audio), onBack) {
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize(), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
             items(options.size, key = { options[it].id }) { i ->
                 val option = options[i]
                 ChoiceRow(option.label, option.id == selectedId) { onSelect(option.id) }
