@@ -44,14 +44,18 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
 - Drafts that are kept until sent, also across restarts
 - Polls: create them in groups, vote, see who voted for what, end your own
 - Voice calls, one to one and in groups, and call links (no video)
-- Groups: create, rename, add and remove members, leave
+- Groups: create, rename, add and remove members, leave; descriptions, admins, "only admins
+  can send", invitations, and group links with or without admin approval
 - New conversations by phone number or username, also with people not in your contacts
 - Message requests: someone unknown who writes first is accepted, blocked or deleted, and
   learns nothing until accepted; or block unknown people altogether
 - Notifications, typing indicators, read receipts
 - Mute, pin, archive, mark unread, block, safety numbers, search; a long press on a
   conversation offers the most common of these
+- Your profile: name, About and username
 - Message history transferred from the official app when you link
+- Backups to a folder on the phone, by hand, daily or weekly, in the format of Signal's
+  on-device backups; restore them with your recovery key, also when setting Still up
 - Link and remove secondary devices (such as Signal Desktop) when Still is your main device
 
 It looks and behaves like Mudita's own Messages app: white screen, no animation, plain rows.
@@ -60,9 +64,10 @@ It looks and behaves like Mudita's own Messages app: white screen, no animation,
 
 - Video calls, stories, payments
 - Older media in transferred history (a photo Signal no longer offers shows as the word "Photo")
-- Edit your profile name or photo
+- Change your profile photo
 - Keep Signal's encrypted cloud copy of your contacts and settings up to date. Only pins,
-  archived conversations and conversations marked unread are passed on to it
+  archived conversations, conversations marked unread, your name and your username are
+  passed on to it
 - Run on anything but the Kompakt. It may work on other Android 12+ phones, but nothing else
   has been tried.
 
