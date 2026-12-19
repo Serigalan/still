@@ -43,6 +43,10 @@ const RECORD_CONTACT: u32 = 1;
 const RECORD_GROUP_V2: u32 = 3;
 const RECORD_ACCOUNT: u32 = 4;
 const ACCOUNT_PINS: u32 = 14;
+const ACCOUNT_GIVEN_NAME: u32 = 2;
+const ACCOUNT_FAMILY_NAME: u32 = 3;
+const ACCOUNT_USERNAME: u32 = 33;
+const ACCOUNT_USERNAME_LINK: u32 = 35;
 const ACCOUNT_NOTE_TO_SELF_ARCHIVED: u32 = 5;
 const ACCOUNT_NOTE_TO_SELF_MARKED_UNREAD: u32 = 10;
 const CONTACT_ARCHIVED: u32 = 11;
@@ -81,6 +85,30 @@ pub struct FlagChange {
     pub target: FlagTarget,
     pub archived: Option<bool>,
     pub marked_unread: Option<bool>,
+}
+
+/// A username with its link, as the account record keeps them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsernameEntry {
+    pub username: String,
+    pub link_entropy: [u8; 32],
+    pub link_server_id: [u8; 16],
+}
+
+/// Profile fields the account record carries for the account's other devices; `None` leaves a
+/// field as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountChange {
+    /// Given and family name.
+    pub name: Option<(String, String)>,
+    /// A new username, or `Some(None)` to remove it.
+    pub username: Option<Option<UsernameEntry>>,
+}
+
+impl AccountChange {
+    fn is_empty(&self) -> bool {
+        self.name.is_none() && self.username.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +206,15 @@ pub async fn change_pins(
     device_id: u32,
     changes: &[PinChange],
 ) -> Result<PinOutcome> {
-    change_storage(remote, storage_key, device_id, changes, &[]).await
+    change_storage(
+        remote,
+        storage_key,
+        device_id,
+        changes,
+        &[],
+        &AccountChange::default(),
+    )
+    .await
 }
 
 /// Applies pin changes and archived or unread marks in one write. Whatever else is in the
@@ -190,6 +226,7 @@ pub async fn change_storage(
     device_id: u32,
     pins: &[PinChange],
     flags: &[FlagChange],
+    account: &AccountChange,
 ) -> Result<PinOutcome> {
     for _ in 0..MAX_ATTEMPTS {
         // Read afresh each time: a conflict means that another device wrote in between.
@@ -229,7 +266,7 @@ pub async fn change_storage(
                 FlagTarget::NoteToSelf => false,
             })
         };
-        let needs_account = !pins.is_empty() || note_to_self != (None, None);
+        let needs_account = !pins.is_empty() || note_to_self != (None, None) || !account.is_empty();
         let wanted: Vec<(Vec<u8>, Kind)> = decoded
             .identifiers
             .iter()
@@ -274,6 +311,10 @@ pub async fn change_storage(
             let mut changed = with_pins(record, pins)?;
             let current = changed.as_deref().unwrap_or(record);
             if let Some(next) = with_flags(current, Kind::Account, note_to_self)? {
+                changed = Some(next);
+            }
+            let current = changed.as_deref().unwrap_or(record);
+            if let Some(next) = with_account(current, account)? {
                 changed = Some(next);
             }
             if let Some(next) = changed {
@@ -456,6 +497,70 @@ fn with_flags(
         Ok(Some(new_record))
     } else {
         Err(SignalError::Verification("rewritten storage record"))
+    }
+}
+
+/// The account record with `change`'s name and username, or `None` if they change nothing.
+/// Every other field keeps its bytes.
+fn with_account(record: &[u8], change: &AccountChange) -> Result<Option<Vec<u8>>> {
+    if change.is_empty() {
+        return Ok(None);
+    }
+    let [(RECORD_ACCOUNT, account)] = fields(record)?[..] else {
+        return Err(SignalError::Verification("not an account record"));
+    };
+    let account = payload(account)?;
+    let old = AccountRecord::decode(account)?;
+    let mut expected = old.clone();
+    let mut replaced: Vec<u32> = Vec::new();
+    let mut added = Vec::new();
+    if let Some((given, family)) = &change.name {
+        expected.given_name = given.clone();
+        expected.family_name = family.clone();
+        replaced.extend([ACCOUNT_GIVEN_NAME, ACCOUNT_FAMILY_NAME]);
+        // proto3 leaves out an empty string, as other clients do.
+        if !given.is_empty() {
+            prost::encoding::string::encode(ACCOUNT_GIVEN_NAME, given, &mut added);
+        }
+        if !family.is_empty() {
+            prost::encoding::string::encode(ACCOUNT_FAMILY_NAME, family, &mut added);
+        }
+    }
+    if let Some(username) = &change.username {
+        replaced.extend([ACCOUNT_USERNAME, ACCOUNT_USERNAME_LINK]);
+        match username {
+            Some(entry) => {
+                let link = crate::proto::signalservice::account_record::UsernameLink {
+                    entropy: entry.link_entropy.to_vec(),
+                    server_id: entry.link_server_id.to_vec(),
+                    // The QR code keeps the colour chosen elsewhere.
+                    color: old.username_link.as_ref().map_or(0, |l| l.color),
+                };
+                expected.username = entry.username.clone();
+                prost::encoding::string::encode(ACCOUNT_USERNAME, &entry.username, &mut added);
+                put_bytes(ACCOUNT_USERNAME_LINK, &link.encode_to_vec(), &mut added);
+                expected.username_link = Some(link);
+            }
+            None => {
+                expected.username = String::new();
+                expected.username_link = None;
+            }
+        }
+    }
+    if expected == old {
+        return Ok(None);
+    }
+    let mut new_account: Vec<u8> = fields(account)?
+        .into_iter()
+        .filter(|(number, _)| !replaced.contains(number))
+        .flat_map(|(_, field)| field.iter().copied())
+        .collect();
+    new_account.extend_from_slice(&added);
+    let mut new_record = Vec::new();
+    put_bytes(RECORD_ACCOUNT, &new_account, &mut new_record);
+    match StorageRecord::decode(new_record.as_slice())?.record {
+        Some(storage_record::Record::Account(a)) if a == expected => Ok(Some(new_record)),
+        _ => Err(SignalError::Verification("rewritten account record")),
     }
 }
 
@@ -1063,6 +1168,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_new_name_and_username_keep_everything_else() {
+        let server = Server::new(&[pin(&group(2))], &IKM);
+        let before = AccountRecord::decode(server.account_bytes().as_slice()).unwrap();
+        let change = AccountChange {
+            name: Some(("Ada".into(), "Lovelace".into())),
+            username: Some(Some(UsernameEntry {
+                username: "ada.42".into(),
+                link_entropy: [5; 32],
+                link_server_id: [6; 16],
+            })),
+        };
+        let outcome = change_storage(&server, &key(), 2, &[], &[], &change)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, PinOutcome::Written { .. }));
+        let bytes = server.account_bytes();
+        let after = AccountRecord::decode(bytes.as_slice()).unwrap();
+        assert_eq!(after.family_name, "Lovelace");
+        assert_eq!(after.username, "ada.42");
+        assert_eq!(after.username_link.as_ref().unwrap().server_id, vec![6; 16]);
+        assert_eq!(after.pinned_conversations, before.pinned_conversations);
+        assert!(after.read_receipts);
+        // The field Still does not know is still there.
+        let unknown = unknown_field();
+        assert!(bytes.windows(unknown.len()).any(|w| w == unknown));
+
+        // The same again writes nothing; removing the username takes it and its link away.
+        let again = change_storage(&server, &key(), 2, &[], &[], &change)
+            .await
+            .unwrap();
+        assert_eq!(again, PinOutcome::Unchanged);
+        let removed = AccountChange {
+            username: Some(None),
+            ..Default::default()
+        };
+        change_storage(&server, &key(), 2, &[], &[], &removed)
+            .await
+            .unwrap();
+        let after = AccountRecord::decode(server.account_bytes().as_slice()).unwrap();
+        assert_eq!(after.username, "");
+        assert_eq!(after.username_link, None);
+        assert_eq!(after.family_name, "Lovelace");
+    }
+
+    #[tokio::test]
     async fn archived_and_unread_marks_touch_nothing_else() {
         let server = server_with_ada_and_a_group();
         let (contacts, groups) = (server.records(TYPE_CONTACT), server.records(TYPE_GROUP_V2));
@@ -1075,7 +1225,7 @@ mod tests {
             // No record of its own: left out.
             flags(FlagTarget::Conversation(contact(9)), Some(true), None),
         ];
-        let outcome = change_storage(&server, &key(), 3, &[], &changes)
+        let outcome = change_storage(&server, &key(), 3, &[], &changes, &AccountChange::default())
             .await
             .unwrap();
         assert_eq!(
@@ -1138,7 +1288,7 @@ mod tests {
         assert_eq!(server.state.lock().unwrap().2.len(), 6);
 
         // Asking again changes nothing.
-        let again = change_storage(&server, &key(), 3, &[], &changes)
+        let again = change_storage(&server, &key(), 3, &[], &changes, &AccountChange::default())
             .await
             .unwrap();
         assert_eq!(again, PinOutcome::Unchanged);
@@ -1157,6 +1307,7 @@ mod tests {
                 flags(FlagTarget::Conversation(group(2)), Some(true), None),
                 flags(FlagTarget::Conversation(contact(4)), Some(false), None),
             ],
+            &AccountChange::default(),
         )
         .await
         .unwrap();

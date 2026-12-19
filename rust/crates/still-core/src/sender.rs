@@ -1141,11 +1141,26 @@ impl SendQueue {
 
     /// Tells our other devices to read the Storage Service again.
     pub async fn announce_storage_change(&self, auth_ws: &ChatConnection) {
+        self.announce_fetch_latest(auth_ws, sync_message::fetch_latest::Type::StorageManifest)
+            .await;
+    }
+
+    /// Tells the account's other devices that its profile changed, so they read it again.
+    pub async fn announce_profile_change(&self, auth_ws: &ChatConnection) {
+        self.announce_fetch_latest(auth_ws, sync_message::fetch_latest::Type::LocalProfile)
+            .await;
+    }
+
+    async fn announce_fetch_latest(
+        &self,
+        auth_ws: &ChatConnection,
+        kind: sync_message::fetch_latest::Type,
+    ) {
         let sync = Content {
             content: Some(content::Content::SyncMessage(SyncMessage {
                 content: Some(sync_message::Content::FetchLatest(
                     sync_message::FetchLatest {
-                        r#type: Some(sync_message::fetch_latest::Type::StorageManifest as i32),
+                        r#type: Some(kind as i32),
                     },
                 )),
                 ..Default::default()

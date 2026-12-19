@@ -11,6 +11,7 @@ pub mod groups;
 pub mod keys;
 pub mod lookup;
 pub mod messages;
+pub mod profile;
 pub mod proto;
 pub mod provisioning;
 pub mod registration;

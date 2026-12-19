@@ -170,6 +170,31 @@ data class GroupInfo(
     val invited: List<Member>,
 )
 
+/** The account's own profile. */
+data class Profile(val givenName: String, val familyName: String, val about: String, val username: String?, val hasAvatar: Boolean)
+
+/** How a profile change went. */
+sealed interface ProfileResult {
+    data object Done : ProfileResult
+    /** The username now set. */
+    data class Username(val username: String) : ProfileResult
+    /** Not a name or username Signal allows. */
+    data object Invalid : ProfileResult
+    data object Taken : ProfileResult
+    data object TooMany : ProfileResult
+    /** No connection, or Signal failed. */
+    data object Failed : ProfileResult
+}
+
+private fun profileResult(outcome: Int, username: String?): ProfileResult = when (outcome) {
+    0 -> ProfileResult.Done
+    1 -> username?.let { ProfileResult.Username(it) } ?: ProfileResult.Done
+    2 -> ProfileResult.Invalid
+    3 -> ProfileResult.Taken
+    4 -> ProfileResult.TooMany
+    else -> ProfileResult.Failed
+}
+
 /** Why a group link cannot be used. */
 enum class LinkProblem { NotActive, Banned, Gone, Invalid, Offline }
 
@@ -1087,6 +1112,25 @@ class SignalClient private constructor(private val context: Context) {
             1 -> JoinResult.Requested(r.threadId)
             else -> JoinResult.Problem(linkProblem(r.outcome))
         }
+    }
+
+    /** The account's profile as Signal has it; null without connection. */
+    suspend fun ownProfile(): Profile? = withContext(Dispatchers.IO) {
+        runCatching { core().ownProfile() }.getOrNull()?.let { Profile(it.givenName, it.familyName, it.about, it.username, it.hasAvatar) }
+    }
+
+    /** Saves the account's name and "About". */
+    suspend fun saveProfile(givenName: String, familyName: String, about: String): ProfileResult = withContext(Dispatchers.IO) {
+        runCatching { core().saveProfile(givenName, familyName, about) }.map { profileResult(it.outcome, it.username) }.getOrElse { ProfileResult.Failed }
+    }
+
+    /** Sets the username; an empty [number] lets Signal's way of picking one choose. */
+    suspend fun setUsername(nickname: String, number: String): ProfileResult = withContext(Dispatchers.IO) {
+        runCatching { core().setUsername(nickname, number) }.map { profileResult(it.outcome, it.username) }.getOrElse { ProfileResult.Failed }
+    }
+
+    suspend fun deleteUsername(): ProfileResult = withContext(Dispatchers.IO) {
+        runCatching { core().deleteUsername() }.map { profileResult(it.outcome, it.username) }.getOrElse { ProfileResult.Failed }
     }
 
     /** This account's own entry among group members. */

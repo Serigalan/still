@@ -135,6 +135,13 @@ import com.kongeskog.still.ui.JoinRequestScreen
 import com.kongeskog.still.ui.JoinUi
 import com.kongeskog.still.ui.LinkMode
 import com.kongeskog.still.ui.PendingMembersScreen
+import com.kongeskog.still.ui.AboutScreen
+import com.kongeskog.still.ui.ProfileNameScreen
+import com.kongeskog.still.ui.ProfileScreen
+import com.kongeskog.still.ui.ProfileUi
+import com.kongeskog.still.ui.SaveUi
+import com.kongeskog.still.ui.UsernameScreen
+import com.kongeskog.still.bridge.ProfileResult
 import com.kongeskog.still.bridge.GroupLink
 import com.kongeskog.still.bridge.GroupStanding
 import com.kongeskog.still.bridge.JoinResult
@@ -269,6 +276,10 @@ private sealed interface Nav {
     data class Invite(val thread: Long, val member: Long, val name: String) : Nav
     /** A group someone sent a link to. */
     data class JoinGroup(val url: String) : Nav
+    data object Profile : Nav
+    data object ProfileName : Nav
+    data object ProfileAbout : Nav
+    data object Username : Nav
     data class CallLinkLobby(val url: String) : Nav
 }
 
@@ -1015,6 +1026,55 @@ class MainActivity : ComponentActivity() {
                     } else null,
                 )
             }
+            Nav.Profile -> {
+                LaunchedEffect(Unit) {
+                    profile = ProfileUi.Loading
+                    profile = client.ownProfile()?.let(::profileUi) ?: ProfileUi.Offline
+                }
+                ProfileScreen(
+                    profile, onBack = pop,
+                    onName = { push(Nav.ProfileName) }, onAbout = { push(Nav.ProfileAbout) }, onUsername = { push(Nav.Username) },
+                )
+            }
+            Nav.ProfileName, Nav.ProfileAbout, Nav.Username -> {
+                val ready = profile as? ProfileUi.Ready
+                val known = ready ?: return
+                var save by remember(top) { mutableStateOf(SaveUi()) }
+                fun problem(r: ProfileResult): String? = when (r) {
+                    ProfileResult.Done, is ProfileResult.Username -> null
+                    ProfileResult.Invalid -> getString(UiR.string.username_invalid)
+                    ProfileResult.Taken -> getString(UiR.string.username_taken)
+                    ProfileResult.TooMany -> getString(UiR.string.too_many_tries)
+                    ProfileResult.Failed -> getString(UiR.string.profile_offline)
+                }
+                fun run(work: suspend () -> ProfileResult, notice: Int = UiR.string.saved) {
+                    save = SaveUi(busy = true)
+                    scope.launch {
+                        val r = work()
+                        val error = problem(r)
+                        if (error != null) {
+                            save = SaveUi(error = error)
+                        } else {
+                            profile = client.ownProfile()?.let(::profileUi) ?: profile
+                            showNotice(getString(notice))
+                            pop()
+                        }
+                    }
+                }
+                when (top) {
+                    Nav.ProfileName -> ProfileNameScreen(known.given, known.family, save, onBack = pop) { given, family ->
+                        run({ client.saveProfile(given, family, known.about) })
+                    }
+                    Nav.ProfileAbout -> AboutScreen(known.about, save, onBack = pop) { about ->
+                        run({ client.saveProfile(known.given, known.family, about) })
+                    }
+                    else -> UsernameScreen(
+                        known.username, save, onBack = pop,
+                        onSave = { nickname, number -> run({ client.setUsername(nickname, number) }) },
+                        onDelete = { run({ client.deleteUsername() }, notice = UiR.string.username_removed) },
+                    )
+                }
+            }
             is Nav.Description -> {
                 val thread by remember(top.thread) { client.thread(top.thread) }.collectAsState(null)
                 val group by remember(top.thread) { client.groupInfo(top.thread) }.collectAsState(null)
@@ -1184,6 +1244,7 @@ class MainActivity : ComponentActivity() {
             }
             is Nav.Settings -> SettingsPages(
                 client, top.page, settings, onBack = pop, onOpen = { push(Nav.Settings(it)) },
+                onProfile = { push(Nav.Profile) },
                 onChecks = { push(Nav.Checks) }, onRelink = { push(Nav.Relink) }, onMakeMain = { push(Nav.MakeMain) },
                 onScan = startLinkScan, devicesVersion = devicesVersion, linkOutcome = linkOutcome,
             )
@@ -1510,6 +1571,10 @@ class MainActivity : ComponentActivity() {
     private val lastMessages = HashMap<Long, List<com.kongeskog.still.bridge.ChatMessage>>()
     /** Text written but not sent, so that a visit to another screen does not lose it. */
     private var lastContacts: List<com.kongeskog.still.bridge.Contact>? = null
+    /** The profile as last read, shared by the profile screens. */
+    private var profile by mutableStateOf<ProfileUi>(ProfileUi.Loading)
+
+    private fun profileUi(p: com.kongeskog.still.bridge.Profile) = ProfileUi.Ready(p.givenName, p.familyName, p.about, p.username)
     private var lastArchived: List<com.kongeskog.still.bridge.ThreadSummary>? = null
 
     /** Shown by Still itself rather than handed to another app. */
@@ -2229,6 +2294,7 @@ class MainActivity : ComponentActivity() {
         client: SignalClient, page: SettingsPage, settings: Settings,
         onBack: () -> Unit, onOpen: (SettingsPage) -> Unit, onChecks: () -> Unit, onRelink: () -> Unit, onMakeMain: () -> Unit,
         onScan: () -> Unit, devicesVersion: Int, linkOutcome: String?,
+        onProfile: () -> Unit = {},
     ) {
         val account by client.account.collectAsState()
         val connection by client.connection.collectAsState()
@@ -2330,6 +2396,7 @@ class MainActivity : ComponentActivity() {
             override fun makeMain() = onMakeMain()
             override fun scanDevice() = onScan()
             override fun refreshDevices() = refreshDevices()
+            override fun profile() = onProfile()
             override fun removeDevice(id: Int) {
                 if (deviceBusy) return
                 scope.launch {

@@ -57,6 +57,8 @@ use crate::{CoreError, Result};
 
 mod group_admin;
 pub use group_admin::{GroupInfo, GroupLinkInfo, GroupStanding, JoinResult};
+mod profile;
+pub use profile::{Profile, ProfileResult};
 pub use still_signal::groups::{JoinInfo, LinkAccess, LinkProblem};
 
 const SETTING_NOTIFICATIONS: &str = "setting.notifications";

@@ -435,6 +435,8 @@ interface SettingsActions {
     fun scanDevice()
     fun removeDevice(id: Int)
     fun refreshDevices()
+    /** Opens the account's profile: name, "About" and username. */
+    fun profile() {}
 }
 
 /** Settings as plain rows, one topic per screen. Labels only: a row says what it is and nothing more. */
@@ -457,6 +459,7 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
         Column(Modifier.fillMaxSize().pagedScroll(pageScroll)) {
             when (page) {
                 SettingsPage.Main -> {
+                    NavRow(stringResource(R.string.profile), onClick = actions::profile)
                     NavRow(stringResource(R.string.account), state.number) { onOpen(SettingsPage.Account) }
                     NavRow(stringResource(R.string.privacy)) { onOpen(SettingsPage.Privacy) }
                     NavRow(stringResource(R.string.notifications)) { onOpen(SettingsPage.Notifications) }

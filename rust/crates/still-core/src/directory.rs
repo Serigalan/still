@@ -37,7 +37,8 @@ use still_signal::proto::signalservice::{
     storage_record,
 };
 use still_signal::storage_pins::{
-    FlagChange, FlagTarget, PinChange, PinOutcome, PinTarget, SignalStorage, change_storage,
+    AccountChange, FlagChange, FlagTarget, PinChange, PinOutcome, PinTarget, SignalStorage,
+    change_storage,
 };
 use still_signal::transport::SignalTransport;
 use still_store::StillStore;
@@ -53,6 +54,8 @@ use crate::{CoreError, Result};
 
 mod group_admin;
 pub use group_admin::{Announce, JoinOutcome, LinkPreview};
+mod profile;
+pub use profile::{ProfileSave, UsernameOutcome};
 
 const CONTACTS_REQUESTED_AT_KEY: &str = "contacts.requested_at";
 const CONTACTS_MAX_AGE_MS: i64 = 7 * 24 * 3600 * 1000;
@@ -262,8 +265,15 @@ impl Directory {
                 transport: &self.transport,
                 auth_header: &auth,
             };
-            let outcome =
-                change_storage(&remote, &storage_key, device_id, &changes, &flags).await?;
+            let outcome = change_storage(
+                &remote,
+                &storage_key,
+                device_id,
+                &changes,
+                &flags,
+                &AccountChange::default(),
+            )
+            .await?;
             if let PinOutcome::Written { previous, version } = outcome {
                 log::info!("Wrote pins and marks to storage service (v{version})");
                 if !note_own_write(&self.store, previous, version)? {
@@ -1228,6 +1238,13 @@ pub fn apply_storage_records(
             Some(storage_record::Record::Account(a)) => Some(a),
             _ => None,
         }) {
+            // The username set on any device, for the profile screen.
+            let acct = AccountDao::new(conn);
+            if account.username.is_empty() {
+                acct.remove(keys::PROFILE_USERNAME)?;
+            } else {
+                acct.put_str(keys::PROFILE_USERNAME, &account.username)?;
+            }
             // Note to Self keeps its marks in the account record.
             if let Some(aci) = AccountDao::new(conn).aci()?
                 && let Some(thread_id) = dao.thread_id_by_aci(&aci)?

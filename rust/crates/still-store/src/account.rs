@@ -49,6 +49,8 @@ pub mod keys {
     /// Set once groups stored by Still 0.2.0-0.2.3 (without title and timer) were queued again.
     pub const GROUPS_REQUEUED: &str = "groups.requeued_for_attributes";
     pub const PENDING_NAME: &str = "profile.pending_name";
+    /// The account's username as its account record has it.
+    pub const PROFILE_USERNAME: &str = "profile.username";
     pub const SETTING_READ_RECEIPTS: &str = "setting.read_receipts";
     pub const SETTING_TYPING: &str = "setting.typing";
     /// "true" when messages and calls from people not accepted are dropped unseen.

@@ -350,6 +350,39 @@ pub struct FfiJoinResult {
     pub thread_id: i64,
 }
 
+/// The account's own profile.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiProfile {
+    pub given_name: String,
+    pub family_name: String,
+    pub about: String,
+    pub username: Option<String>,
+    pub has_avatar: bool,
+}
+
+/// How a profile change went. `outcome`: 0 done, 1 username set (`username`), 2 not allowed,
+/// 3 username taken, 4 too many tries, 5 no connection or failed.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiProfileResult {
+    pub outcome: i32,
+    pub username: Option<String>,
+}
+
+fn map_profile_result(r: still_core::engine::ProfileResult) -> FfiProfileResult {
+    use still_core::engine::ProfileResult;
+    let (outcome, username) = match r {
+        ProfileResult::Done => (0, None),
+        ProfileResult::Username(u) => (1, Some(u)),
+        ProfileResult::Invalid => (2, None),
+        ProfileResult::Taken => (3, None),
+        ProfileResult::TooMany => (4, None),
+        ProfileResult::Failed => (5, None),
+    };
+    FfiProfileResult { outcome, username }
+}
+
 fn link_problem(p: still_core::engine::LinkProblem) -> i32 {
     use still_core::engine::LinkProblem;
     match p {
@@ -1351,6 +1384,36 @@ impl StillCore {
     /// Joins a group by its link, or asks to. Waits for the server.
     pub fn join_group(&self, url: String) -> FfiJoinResult {
         map_join(self.inner.join_group(&url))
+    }
+
+    /// The account's profile as Signal has it. Waits for the server; none without connection.
+    pub fn own_profile(&self) -> Option<FfiProfile> {
+        self.inner.own_profile().map(|p| FfiProfile {
+            given_name: p.given_name,
+            family_name: p.family_name,
+            about: p.about,
+            username: p.username,
+            has_avatar: p.has_avatar,
+        })
+    }
+
+    /// Saves the account's name and "About". Waits for the server.
+    pub fn save_profile(
+        &self,
+        given_name: String,
+        family_name: String,
+        about: String,
+    ) -> FfiProfileResult {
+        map_profile_result(self.inner.save_profile(&given_name, &family_name, &about))
+    }
+
+    /// Sets the username; an empty `number` lets Signal's way of picking one choose.
+    pub fn set_username(&self, nickname: String, number: String) -> FfiProfileResult {
+        map_profile_result(self.inner.set_username(&nickname, &number))
+    }
+
+    pub fn delete_username(&self) -> FfiProfileResult {
+        map_profile_result(self.inner.delete_username())
     }
 
     /// This account's own entry among recipients, if it has one.
