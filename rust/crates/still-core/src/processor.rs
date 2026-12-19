@@ -2074,4 +2074,44 @@ mod tests {
         drop(store);
         cleanup(&path);
     }
+
+    #[test]
+    fn the_conversation_list_knows_who_wrote_last_in_a_group() {
+        let (store, path) = temp_store("last_sender");
+        let proc = EnvelopeProcessor::new(
+            store.clone(),
+            SELF.into(),
+            Arc::new(TestSink),
+            Arc::default(),
+        );
+        store
+            .transaction(|c| {
+                let dao = ChatDao::new(c);
+                let rid = proc.upsert_recipient(&dao, ALICE, None)?;
+                dao.set_recipient_name(rid, Some("Alice Smith"))
+            })
+            .unwrap();
+        let hello = DataMessage {
+            body: Some("Hello all".into()),
+            ..Default::default()
+        };
+        let new = proc
+            .process(&received(in_group(1000, hello)), ALICE, None)
+            .unwrap()
+            .unwrap();
+        let last = || {
+            store
+                .with_conn(|c| ChatDao::new(c).thread_summary(new.thread_id))
+                .unwrap()
+                .unwrap()
+                .last_sender
+        };
+        assert_eq!(last().as_deref(), Some("Alice Smith"));
+        proc.outgoing(new.thread_id, Some("Hi Alice"), None, None, None)
+            .unwrap();
+        assert_eq!(last().as_deref(), Some(""));
+        drop(proc);
+        drop(store);
+        cleanup(&path);
+    }
 }

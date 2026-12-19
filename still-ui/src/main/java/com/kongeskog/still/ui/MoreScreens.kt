@@ -202,24 +202,69 @@ fun SafetyNumberScreen(name: String, digits: String?, onBack: () -> Unit) {
 
 data class SearchItem(val messageId: Long, val threadId: Long, val title: String, val body: String, val time: String)
 
+/** A conversation whose name matches a search. */
+data class SearchChat(val id: Long, val title: String, val detail: String)
+
+/**
+ * Searches as Signal does: first the conversations and contacts whose names match, then the
+ * messages. Names are matched here; [onQuery] looks for messages.
+ */
 @Composable
-fun SearchScreen(results: List<SearchItem>, onBack: () -> Unit, onQuery: (String) -> Unit, onOpen: (Long) -> Unit) {
+fun SearchScreen(
+    results: List<SearchItem>, onBack: () -> Unit, onQuery: (String) -> Unit, onOpen: (Long) -> Unit,
+    chats: List<SearchChat> = emptyList(),
+    contacts: List<ContactItem> = emptyList(),
+    onContact: (Long) -> Unit = {},
+) {
     var query by remember { mutableStateOf("") }
+    val typed = query.trim()
+    val namedChats = if (typed.isEmpty()) emptyList() else chats.filter { it.title.contains(typed, ignoreCase = true) }
+    // A contact with a conversation is found as that conversation.
+    val namedContacts = if (typed.isEmpty()) emptyList() else contacts.filter { c ->
+        c.name.contains(typed, ignoreCase = true) && namedChats.none { it.title == c.name }
+    }
     Screen(stringResource(R.string.search), onBack) {
         TextFieldMMD(
             value = query, onValueChange = { query = it; onQuery(it) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-            placeholder = { TextMMD(stringResource(R.string.search_messages), style = MaterialTheme.typography.bodyLarge) },
+            placeholder = { TextMMD(stringResource(R.string.search), style = MaterialTheme.typography.bodyLarge) },
         )
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
         LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
-            items(results.size, key = { results[it].messageId }) { i ->
-                val hit = results[i]
-                ListRow(hit.title, hit.body, onClick = { onOpen(hit.threadId) }) { TextMMD(hit.time, style = MaterialTheme.typography.bodySmall) }
+            if (namedChats.isNotEmpty()) {
+                item(key = "h_chats") { SectionHeader(stringResource(R.string.search_header_chats)) }
+                items(namedChats.size, key = { "c${namedChats[it].id}" }) { i ->
+                    val chat = namedChats[i]
+                    ListRow(chat.title, chat.detail.ifBlank { null }, onClick = { onOpen(chat.id) })
+                }
+            }
+            if (namedContacts.isNotEmpty()) {
+                item(key = "h_contacts") { SectionHeader(stringResource(R.string.search_header_contacts)) }
+                items(namedContacts.size, key = { "p${namedContacts[it].id}" }) { i ->
+                    val contact = namedContacts[i]
+                    ListRow(contact.name, contact.number, onClick = { onContact(contact.id) })
+                }
+            }
+            if (results.isNotEmpty()) {
+                item(key = "h_messages") { SectionHeader(stringResource(R.string.search_header_messages)) }
+                items(results.size, key = { "m${results[it].messageId}" }) { i ->
+                    val hit = results[i]
+                    ListRow(hit.title, hit.body, onClick = { onOpen(hit.threadId) }) { TextMMD(hit.time, style = MaterialTheme.typography.bodySmall) }
+                }
             }
         }
     }
+}
+
+/** The name of a part of a list, such as "Messages" among search results. */
+@Composable
+private fun SectionHeader(text: String) {
+    TextMMD(
+        text, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+    )
+    HorizontalDividerMMD(Modifier.padding(horizontal = 16.dp), thickness = 2.dp)
 }
 
 /** Seconds of each offered timer, as in Signal. */

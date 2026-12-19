@@ -75,6 +75,9 @@ pub struct ThreadListRow {
     pub name: Option<String>,
     /// Someone unknown wrote first, and the conversation waits to be accepted, blocked or deleted.
     pub request: bool,
+    /// Who wrote the newest message: their name, "" for this account, None for a line of news
+    /// or no message at all.
+    pub last_sender: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -510,7 +513,12 @@ impl<'a> ChatDao<'a> {
             "SELECT t.id, t.recipientId, t.groupId, t.title, t.lastMessageAt, t.snippet, t.unread,
                     t.expireTimer, t.canEdit, t.muted, t.pinned, t.blocked, t.archived,
                     r.aci, r.e164, COALESCE(r.name, r.profileName) AS name,
-                    EXISTS(SELECT 1 FROM message_request q WHERE q.threadId = t.id)
+                    EXISTS(SELECT 1 FROM message_request q WHERE q.threadId = t.id),
+                    (SELECT CASE WHEN m.kind != 0 THEN NULL
+                                 WHEN m.senderId IS NULL THEN ''
+                                 ELSE COALESCE(s.name, s.profileName, s.e164, '?') END
+                     FROM message m LEFT JOIN recipient s ON s.id = m.senderId
+                     WHERE m.threadId = t.id ORDER BY m.sentAt DESC, m.id DESC LIMIT 1)
              FROM thread t
              LEFT JOIN recipient r ON r.id = t.recipientId
              WHERE t.archived = ?1 AND (t.lastMessageAt > 0 OR t.groupId IS NOT NULL OR t.pinned != 0)
@@ -1959,7 +1967,12 @@ impl<'a> ChatDao<'a> {
                 "SELECT t.id, t.recipientId, t.groupId, t.title, t.lastMessageAt, t.snippet, t.unread,
                         t.expireTimer, t.canEdit, t.muted, t.pinned, t.blocked, t.archived,
                         r.aci, r.e164, COALESCE(r.name, r.profileName) AS name,
-                        EXISTS(SELECT 1 FROM message_request q WHERE q.threadId = t.id)
+                        EXISTS(SELECT 1 FROM message_request q WHERE q.threadId = t.id),
+                    (SELECT CASE WHEN m.kind != 0 THEN NULL
+                                 WHEN m.senderId IS NULL THEN ''
+                                 ELSE COALESCE(s.name, s.profileName, s.e164, '?') END
+                     FROM message m LEFT JOIN recipient s ON s.id = m.senderId
+                     WHERE m.threadId = t.id ORDER BY m.sentAt DESC, m.id DESC LIMIT 1)
                  FROM thread t
                  LEFT JOIN recipient r ON r.id = t.recipientId
                  WHERE t.id = ?1",
@@ -2192,5 +2205,6 @@ fn row_to_thread_list(r: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadListRow> 
         e164: r.get(14)?,
         name: r.get(15)?,
         request: r.get::<_, i32>(16)? != 0,
+        last_sender: r.get(17)?,
     })
 }

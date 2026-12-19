@@ -2,6 +2,7 @@ package com.kongeskog.still
 
 import android.content.Intent
 import android.net.Uri
+import com.kongeskog.still.ui.SearchChat
 import com.kongeskog.still.bridge.RequestAnswer
 import com.kongeskog.still.ui.RequestChoice
 import com.kongeskog.still.bridge.FindResult
@@ -981,8 +982,21 @@ class MainActivity : ComponentActivity() {
             Nav.Search -> {
                 var results by remember { mutableStateOf(emptyList<SearchItem>()) }
                 var searchJob by remember { mutableStateOf<Job?>(null) }
+                val archivedChats by remember { client.threads(archived = true) }.collectAsState(emptyList())
+                val contacts by remember { client.contacts() }.collectAsState(lastContacts)
+                val chats = remember(threads, archivedChats) {
+                    (threads + archivedChats).map { SearchChat(it.id, it.title, it.snippet) }
+                }
+                val people = remember(contacts) { contacts.orEmpty().map { ContactItem(it.id, it.name, it.number) } }
                 SearchScreen(
                     results, onBack = pop,
+                    chats = chats, contacts = people,
+                    onContact = { id ->
+                        scope.launch {
+                            val thread = runCatching { client.threadWith(id) }.getOrNull() ?: return@launch
+                            push(Nav.Chat(thread))
+                        }
+                    },
                     onQuery = { query ->
                         searchJob?.cancel()
                         searchJob = scope.launch {

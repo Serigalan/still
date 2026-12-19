@@ -304,4 +304,7 @@
     <string name="find_username_not_found">Username not found</string>
     <string name="find_not_signal_user">%1$s is not a Signal user</string>
     <string name="find_network_error">Encountered a network error. Try again later.</string>
+    <string name="search_header_chats">Chats</string>
+    <string name="search_header_contacts">Contacts</string>
+    <string name="search_header_messages">Messages</string>
 </resources>

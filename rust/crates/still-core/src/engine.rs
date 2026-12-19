@@ -3330,10 +3330,23 @@ fn map_thread_summary(
             .or(row.e164)
             .unwrap_or_else(|| labels.unknown_contact.clone())
     };
+    // In a group, as in Signal, the newest message is shown with who wrote it.
+    let snippet = row.snippet.unwrap_or_default();
+    let snippet = match row.last_sender.as_deref() {
+        Some(who) if is_group && !snippet.is_empty() => {
+            let who = if who.is_empty() {
+                labels.you.as_str()
+            } else {
+                first_name(who)
+            };
+            format!("{who}: {snippet}")
+        }
+        _ => snippet,
+    };
     ThreadSummary {
         id: row.id,
         title,
-        snippet: row.snippet.unwrap_or_default(),
+        snippet,
         time: row.last_message_at,
         unread: row.unread,
         is_group,
@@ -3346,6 +3359,16 @@ fn map_thread_summary(
         archived: row.archived,
         request: row.request,
     }
+}
+
+/// The first word of a name, as a group's conversation list shows who wrote ("Ada: …"); a number
+/// stays whole.
+fn first_name(name: &str) -> &str {
+    let name = name.trim();
+    if name.starts_with('+') {
+        return name;
+    }
+    name.split_whitespace().next().unwrap_or(name)
 }
 
 fn purge_legacy_db_slot(slot: &StdMutex<Option<PathBuf>>) {
@@ -3412,6 +3435,13 @@ mod tests {
         assert!(!notifies(&settings, false, false));
     }
     use super::*;
+
+    #[test]
+    fn a_group_shows_the_first_name_of_who_wrote() {
+        assert_eq!(first_name("Alice Smith"), "Alice");
+        assert_eq!(first_name("  Bob "), "Bob");
+        assert_eq!(first_name("+49 151 2345678"), "+49 151 2345678");
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use base64::Engine as _;
