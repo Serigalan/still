@@ -121,7 +121,14 @@ pub async fn run_if_pending<F>(
         Ok(reader) => {
             // Drop encrypted download buffer before streaming frames to keep peak RAM low.
             drop(raw_archive);
-            import_archive_reader(store, &self_aci, reader, labels, &mut on_progress)
+            import_archive_reader(
+                store,
+                &self_aci,
+                reader,
+                labels,
+                &mut on_progress,
+                &mut Vec::new(),
+            )
         }
         Err(e) => Err(e),
     };
@@ -296,15 +303,34 @@ where
     F: FnMut(Option<&str>),
 {
     let reader = open_archive_reader(self_aci_str, ephemeral_key, encrypted_archive)?;
-    import_archive_reader(store, self_aci_str, reader, labels, on_progress)
+    import_archive_reader(
+        store,
+        self_aci_str,
+        reader,
+        labels,
+        on_progress,
+        &mut Vec::new(),
+    )
 }
 
-fn import_archive_reader<R, F>(
+/// An attachment whose file is in a local backup folder, waiting to be read from there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingMedia {
+    pub attachment_id: i64,
+    pub name: String,
+    pub local_key: Vec<u8>,
+    pub plaintext_hash: Vec<u8>,
+    pub size: u64,
+}
+
+/// Imports a verified archive; attachments kept as local files are added to `local_media`.
+pub(crate) fn import_archive_reader<R, F>(
     store: &StillStore,
     self_aci_str: &str,
     mut reader: R,
     labels: &Labels,
     on_progress: &mut F,
+    local_media: &mut Vec<PendingMedia>,
 ) -> Result<usize>
 where
     R: Read,
@@ -324,7 +350,8 @@ where
                  recipients: &mut HashMap<u64, Target>,
                  chats: &mut HashMap<u64, i64>,
                  imported: &mut usize,
-                 on_progress: &mut F|
+                 on_progress: &mut F,
+                 local_media: &mut Vec<PendingMedia>|
      -> Result<()> {
         if batch.is_empty() {
             return Ok(());
@@ -340,8 +367,16 @@ where
                     let _ = import_chat(&dao, &c, recipients, chats, now);
                 }
                 if let Some(item) = frame.message(4)
-                    && import_chat_item(&dao, self_aci_str, &item, recipients, chats, labels)
-                        .unwrap_or(false)
+                    && import_chat_item(
+                        &dao,
+                        self_aci_str,
+                        &item,
+                        recipients,
+                        chats,
+                        labels,
+                        local_media,
+                    )
+                    .unwrap_or(false)
                 {
                     *imported += 1;
                 }
@@ -365,6 +400,7 @@ where
                 &mut chats,
                 &mut imported,
                 on_progress,
+                local_media,
             )?;
         }
     }
@@ -374,6 +410,7 @@ where
         &mut chats,
         &mut imported,
         on_progress,
+        local_media,
     )?;
 
     Ok(imported)
@@ -581,6 +618,7 @@ fn import_chat_item(
     recipients: &HashMap<u64, Target>,
     chats: &HashMap<u64, i64>,
     labels: &Labels,
+    local_media: &mut Vec<PendingMedia>,
 ) -> still_store::Result<bool> {
     let Some(&thread_id) = i.u64(1).and_then(|cid| chats.get(&cid)) else {
         return Ok(false);
@@ -715,9 +753,14 @@ fn import_chat_item(
         dao.set_body_styles(msg_id, &rows)?;
     }
 
-    for mut att in imported_attachments {
+    for (mut att, local) in imported_attachments {
         att.message_id = msg_id;
-        let _ = dao.insert_attachment(&att);
+        if let Ok(id) = dao.insert_attachment(&att)
+            && let Some(mut local) = local
+        {
+            local.attachment_id = id;
+            local_media.push(local);
+        }
     }
 
     if let Some(std_msg) = standard.as_ref() {
@@ -812,7 +855,8 @@ fn backup_poll(p: &RawProto, recipients: &HashMap<u64, Target>) -> Option<PollRo
     })
 }
 
-fn extract_backup_attachments(std_msg: &RawProto) -> Vec<AttachmentRow> {
+/// The attachments of a message, each with its local backup file if the archive names one.
+fn extract_backup_attachments(std_msg: &RawProto) -> Vec<(AttachmentRow, Option<PendingMedia>)> {
     let mut out = Vec::new();
     for file in std_msg.messages(3) {
         let Some(fp) = file.message(1) else {
@@ -824,51 +868,79 @@ fn extract_backup_attachments(std_msg: &RawProto) -> Vec<AttachmentRow> {
         let Some(key) = loc.bytes(1).filter(|k| k.len() == 64) else {
             continue;
         };
-        let Some(cdn_key) = loc.string(4).filter(|k| !k.is_empty()) else {
-            continue;
-        };
-        let Some(cdn_number) = loc.u64(5).and_then(|n| u32::try_from(n).ok()) else {
-            continue;
-        };
-        let Some(digest) = loc.bytes(11).filter(|d| d.len() == 32) else {
-            continue;
-        };
         let size = loc.u64(3).unwrap_or(0);
-        let upload_timestamp = loc.u64(6);
+        let local = loc
+            .bytes(9)
+            .filter(|k| k.len() == 64)
+            .zip(loc.bytes(10).filter(|h| h.len() == 32))
+            .map(|(local_key, hash)| {
+                let mut name_hash = [0u8; 32];
+                name_hash.copy_from_slice(hash);
+                let mut lk = [0u8; 64];
+                lk.copy_from_slice(local_key);
+                PendingMedia {
+                    attachment_id: 0,
+                    name: still_signal::local_backup::media_name(&name_hash, &lk),
+                    local_key: local_key.to_vec(),
+                    plaintext_hash: hash.to_vec(),
+                    size,
+                }
+            });
+        let transit = loc
+            .string(4)
+            .filter(|k| !k.is_empty())
+            .zip(loc.u64(5).and_then(|n| u32::try_from(n).ok()));
+        let digest = loc.bytes(11).filter(|d| d.len() == 32);
         let content_type = fp
             .string(4)
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "application/octet-stream".to_owned());
         let file_name = fp.string(7).filter(|s| !s.trim().is_empty());
         let voice_note = file.u64(2) == Some(1);
-        let client_uuid = file
-            .bytes(4)
-            .filter(|u| u.len() == 16)
-            .map(ToOwned::to_owned);
-
-        let ptr = AttachmentPointer {
-            content_type: Some(content_type.clone()),
-            key: Some(key.to_vec()),
-            size: u32::try_from(size).ok(),
-            digest: Some(digest.to_vec()),
-            file_name: file_name.clone(),
-            flags: if voice_note { Some(1) } else { None },
-            cdn_number: Some(cdn_number),
-            upload_timestamp,
-            client_uuid,
-            attachment_identifier: Some(attachment_pointer::AttachmentIdentifier::CdnKey(cdn_key)),
-            ..Default::default()
+        let pointer = match (transit, digest) {
+            (Some((cdn_key, cdn_number)), Some(digest)) => {
+                let client_uuid = file
+                    .bytes(4)
+                    .filter(|u| u.len() == 16)
+                    .map(ToOwned::to_owned);
+                Some(
+                    AttachmentPointer {
+                        content_type: Some(content_type.clone()),
+                        key: Some(key.to_vec()),
+                        size: u32::try_from(size).ok(),
+                        digest: Some(digest.to_vec()),
+                        file_name: file_name.clone(),
+                        flags: if voice_note { Some(1) } else { None },
+                        cdn_number: Some(cdn_number),
+                        upload_timestamp: loc.u64(6),
+                        client_uuid,
+                        attachment_identifier: Some(
+                            attachment_pointer::AttachmentIdentifier::CdnKey(cdn_key),
+                        ),
+                        ..Default::default()
+                    }
+                    .encode_to_vec(),
+                )
+            }
+            _ => None,
         };
-        out.push(AttachmentRow {
-            id: 0,
-            message_id: 0,
-            pointer: Some(ptr.encode_to_vec()),
-            content_type,
-            file_name,
-            size: size as i64,
-            voice_note,
-            local_path: None,
-        });
+        // Neither a copy on Signal's CDN nor a file in the backup: nothing to show.
+        if pointer.is_none() && local.is_none() {
+            continue;
+        }
+        out.push((
+            AttachmentRow {
+                id: 0,
+                message_id: 0,
+                pointer,
+                content_type,
+                file_name,
+                size: size as i64,
+                voice_note,
+                local_path: None,
+            },
+            local,
+        ));
     }
     out
 }

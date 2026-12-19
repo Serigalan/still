@@ -19,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -46,6 +47,14 @@ class ConnectionService : Service() {
             if (!linked) {
                 stopSelf()
                 return@launch
+            }
+            // Scheduled backups: the service runs all the time, so it keeps the clock.
+            launch {
+                delay(5 * 60 * 1000L)
+                while (true) {
+                    if (Backups.due(this@ConnectionService)) Backups.backUp(this@ConnectionService, client)
+                    delay(30 * 60 * 1000L)
+                }
             }
             // One update per state change; during a call, promote the foreground notification
             // to CallStyle.forOngoingCall (required on Android 12+ for ongoing call controls).

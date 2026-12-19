@@ -74,6 +74,12 @@ impl Drop for TempArchiveFile {
     }
 }
 
+/// An attachment's file in a local backup folder, keyed by attachment row ID.
+pub struct LocalFile {
+    pub media: still_signal::local_backup::LocalMedia,
+    pub size: u32,
+}
+
 /// Summary of an exported and validated Link-and-Sync backup archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportStats {
@@ -253,6 +259,7 @@ where
         store,
         work_dir,
         ephemeral_key,
+        &HashMap::new(),
         &mut on_progress,
         &is_cancelled,
     )?;
@@ -282,10 +289,12 @@ struct ExportedChatInfo {
 }
 
 /// Exports the local encrypted store to a temporary encrypted backup archive file (without network).
+/// Attachments in `local_files` point at their file in a local backup folder.
 pub fn export_store_to_temp_file<F, C>(
     store: &StillStore,
     work_dir: &Path,
     ephemeral_key: [u8; 32],
+    local_files: &HashMap<i64, LocalFile>,
     on_progress: &mut F,
     is_cancelled: &C,
 ) -> Result<(TempArchiveFile, ExportStats, libsignal_core::Aci)>
@@ -783,6 +792,7 @@ where
                 .get(&msg.id)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
+            local_files,
         ) else {
             continue;
         };
@@ -806,6 +816,7 @@ where
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_chat_item_frame(
     msg: &MessageRow,
     chat: &ExportedChatInfo,
@@ -814,6 +825,7 @@ fn build_chat_item_frame(
     valid_sender_backup_ids: &HashSet<u64>,
     attachments: &[AttachmentRow],
     reactions: &[(i64, String)],
+    local_files: &HashMap<i64, LocalFile>,
 ) -> Option<(Frame, usize)> {
     if msg.kind != MESSAGE_KIND_NORMAL {
         return None;
@@ -901,8 +913,12 @@ fn build_chat_item_frame(
     let mut linked_attachments = 0usize;
     let mut proto_attachments = Vec::with_capacity(attachments.len());
     for att in attachments {
-        let (msg_att, is_linked) =
-            build_message_attachment(att, is_pure_voice_message, backup_time_ms);
+        let (msg_att, is_linked) = build_message_attachment(
+            att,
+            is_pure_voice_message,
+            backup_time_ms,
+            local_files.get(&att.id),
+        );
         if is_linked {
             linked_attachments += 1;
         }
@@ -1050,14 +1066,57 @@ fn build_message_attachment(
     row: &AttachmentRow,
     allow_voice_flag: bool,
     now_ms: u64,
+    local: Option<&LocalFile>,
 ) -> (MessageAttachment, bool) {
     let usable = row
         .pointer
         .as_deref()
         .and_then(|raw| decode_usable_transit_pointer(raw, now_ms, false));
 
-    let (locator_info, client_uuid, linked) = match usable {
-        Some(ptr) => {
+    let (locator_info, client_uuid, linked) = match (usable, local) {
+        // In a local backup the file itself is there; a transit copy may be too.
+        (usable, Some(local)) => {
+            let known_key = row
+                .pointer
+                .as_deref()
+                .and_then(|raw| AttachmentPointer::decode(raw).ok())
+                .and_then(|p| p.key)
+                .filter(|k| k.len() == 64);
+            let key = known_key.unwrap_or_else(|| {
+                let mut k = vec![0u8; 64];
+                rand::RngCore::fill_bytes(&mut rand::rng(), &mut k);
+                k
+            });
+            // A usable transit copy comes from the same pointer, so it has this key.
+            let (transit_key, transit_number, uploaded, uuid) = match usable {
+                Some(ptr) => (
+                    Some(ptr.cdn_key),
+                    Some(ptr.cdn_number),
+                    ptr.upload_timestamp,
+                    ptr.client_uuid,
+                ),
+                None => (None, None, None, None),
+            };
+            (
+                file_pointer::LocatorInfo {
+                    key,
+                    size: local.size,
+                    transit_cdn_key: transit_key,
+                    transit_cdn_number: transit_number,
+                    transit_tier_upload_timestamp: uploaded,
+                    media_tier_cdn_number: None,
+                    local_key: Some(local.media.local_key.to_vec()),
+                    integrity_check: Some(
+                        file_pointer::locator_info::IntegrityCheck::PlaintextHash(
+                            local.media.plaintext_hash.to_vec(),
+                        ),
+                    ),
+                },
+                uuid,
+                true,
+            )
+        }
+        (Some(ptr), None) => {
             let size = if ptr.size > 0 {
                 ptr.size
             } else {
@@ -1080,7 +1139,7 @@ fn build_message_attachment(
                 true,
             )
         }
-        None => (file_pointer::LocatorInfo::default(), None, false),
+        (None, None) => (file_pointer::LocatorInfo::default(), None, false),
     };
 
     let content_type = (!row.content_type.trim().is_empty()).then(|| row.content_type.clone());

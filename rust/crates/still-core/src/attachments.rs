@@ -248,9 +248,14 @@ impl AttachmentManager {
         unpadded_size: Option<usize>,
     ) -> Result<bool> {
         let plaintext = decrypt_attachment(wire, key, digest, unpadded_size)?;
+        self.store_plaintext(row, &plaintext)
+    }
 
+    /// Stores an attachment's plaintext: long texts become the message body, anything else
+    /// goes encrypted into `AttachmentVault` (`.stla`).
+    pub fn store_plaintext(&self, row: &AttachmentRow, plaintext: &[u8]) -> Result<bool> {
         if row.content_type.starts_with("text/x-signal-plain") {
-            let text = String::from_utf8_lossy(&plaintext).into_owned();
+            let text = String::from_utf8_lossy(plaintext).into_owned();
             let snippet: String = text.chars().take(120).collect();
             self.store.transaction(|conn| {
                 let dao = ChatDao::new(conn);
@@ -274,7 +279,7 @@ impl AttachmentManager {
         let vault_path = self.attachments_dir.join(format!("{}.stla", row.id));
         self.store
             .attachment_vault()
-            .write_encrypted(&vault_path, &plaintext)?;
+            .write_encrypted(&vault_path, plaintext)?;
 
         let path_str = vault_path.to_string_lossy().into_owned();
         self.store

@@ -28,7 +28,7 @@ import com.mudita.mmd.components.text.TextMMD
 
 /** First run: nothing is linked yet. */
 @Composable
-fun WelcomeScreen(onLink: () -> Unit) {
+fun WelcomeScreen(onLink: () -> Unit, onRestore: () -> Unit = {}) {
     Screen("Still") {
         Column(
             Modifier.weight(1f).fillMaxWidth().padding(16.dp),
@@ -44,6 +44,7 @@ fun WelcomeScreen(onLink: () -> Unit) {
         }
         Column(Modifier.padding(16.dp)) {
             PrimaryButton(stringResource(R.string.link_to_signal), Modifier.fillMaxWidth(), onClick = onLink)
+            SecondaryButton(stringResource(R.string.restore_backup), Modifier.fillMaxWidth().padding(top = 8.dp), onClick = onRestore)
         }
     }
 }

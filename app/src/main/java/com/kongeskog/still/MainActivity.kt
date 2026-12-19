@@ -142,6 +142,17 @@ import com.kongeskog.still.ui.ProfileUi
 import com.kongeskog.still.ui.SaveUi
 import com.kongeskog.still.ui.UsernameScreen
 import com.kongeskog.still.bridge.ProfileResult
+import com.kongeskog.still.bridge.BackupEvery
+import com.kongeskog.still.bridge.BackupProblem
+import com.kongeskog.still.bridge.Backups
+import com.kongeskog.still.bridge.RestoreProblem
+import com.kongeskog.still.bridge.RestoreStep
+import com.kongeskog.still.ui.BackupFrequency
+import com.kongeskog.still.ui.BackupPage
+import com.kongeskog.still.ui.BackupScreen
+import com.kongeskog.still.ui.BackupUi
+import com.kongeskog.still.ui.RestoreScreen
+import com.kongeskog.still.ui.RestoreUi
 import com.kongeskog.still.bridge.GroupLink
 import com.kongeskog.still.bridge.GroupStanding
 import com.kongeskog.still.bridge.JoinResult
@@ -280,6 +291,8 @@ private sealed interface Nav {
     data object ProfileName : Nav
     data object ProfileAbout : Nav
     data object Username : Nav
+    data class BackupSettings(val page: BackupPage) : Nav
+    data object Restore : Nav
     data class CallLinkLobby(val url: String) : Nav
 }
 
@@ -312,7 +325,10 @@ class MainActivity : ComponentActivity() {
                             current != null -> Chats(client)
                             page == Page.Link -> Linking(client, onBack = { page = Page.Welcome })
                             page == Page.Checks -> Checks(onBack = { page = Page.Welcome })
-                            else -> WelcomeScreen(onLink = { page = Page.Link })
+                            else -> WelcomeScreen(
+                                onLink = { Backups.restoreAfterLink(this@MainActivity, false); page = Page.Link },
+                                onRestore = { Backups.restoreAfterLink(this@MainActivity, true); page = Page.Link },
+                            )
                         }
                         notice.value?.let { (key, text) -> Notice(key, text) { if (notice.value?.first == key) notice.value = null } }
                     }
@@ -567,6 +583,8 @@ class MainActivity : ComponentActivity() {
         val push = { nav: Nav -> stack.add(nav); Unit }
         val pop = { if (stack.size > 1) stack.removeAt(stack.lastIndex); Unit }
         val top = stack.last()
+        // Asked for on the welcome screen: the backup is read once Still is linked.
+        LaunchedEffect(Unit) { if (Backups.takeRestoreAfterLink(this@MainActivity)) push(Nav.Restore) }
         val requested by requestedThread
         LaunchedEffect(requested) {
             requested?.let {
@@ -1026,6 +1044,8 @@ class MainActivity : ComponentActivity() {
                     } else null,
                 )
             }
+            is Nav.BackupSettings -> BackupPages(client, top.page, onBack = pop, onOpen = { push(Nav.BackupSettings(it)) }, onRestore = { push(Nav.Restore) })
+            Nav.Restore -> RestorePage(client, onBack = pop, onDone = { stack.clear(); stack.add(Nav.Threads) })
             Nav.Profile -> {
                 LaunchedEffect(Unit) {
                     profile = ProfileUi.Loading
@@ -1245,6 +1265,7 @@ class MainActivity : ComponentActivity() {
             is Nav.Settings -> SettingsPages(
                 client, top.page, settings, onBack = pop, onOpen = { push(Nav.Settings(it)) },
                 onProfile = { push(Nav.Profile) },
+                onBackups = { push(Nav.BackupSettings(BackupPage.Main)) },
                 onChecks = { push(Nav.Checks) }, onRelink = { push(Nav.Relink) }, onMakeMain = { push(Nav.MakeMain) },
                 onScan = startLinkScan, devicesVersion = devicesVersion, linkOutcome = linkOutcome,
             )
@@ -1573,6 +1594,111 @@ class MainActivity : ComponentActivity() {
     private var lastContacts: List<com.kongeskog.still.bridge.Contact>? = null
     /** The profile as last read, shared by the profile screens. */
     private var profile by mutableStateOf<ProfileUi>(ProfileUi.Loading)
+
+    @Composable
+    private fun BackupPages(client: SignalClient, page: BackupPage, onBack: () -> Unit, onOpen: (BackupPage) -> Unit, onRestore: () -> Unit) {
+        val changed by Backups.changed.collectAsState()
+        val running by Backups.running.collectAsState()
+        var key by remember { mutableStateOf<String?>(null) }
+        var keyRead by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { key = client.recoveryKey(); keyRead = true }
+        val config = remember(changed) { Backups.config(this@MainActivity) }
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) Backups.setFolder(this@MainActivity, uri)
+        }
+        val state = BackupUi(
+            folder = config.folderName,
+            frequency = when (config.every) {
+                BackupEvery.Off -> BackupFrequency.Off
+                BackupEvery.Daily -> BackupFrequency.Daily
+                BackupEvery.Weekly -> BackupFrequency.Weekly
+            },
+            keep = config.keep,
+            last = config.lastAt.takeIf { it > 0 }?.let {
+                android.text.format.DateFormat.getMediumDateFormat(this).format(Date(it)) + ", " + timeOfDay(it)
+            },
+            problem = config.lastProblem?.let {
+                getString(
+                    when (it) {
+                        BackupProblem.NoFolder -> UiR.string.backup_folder_gone
+                        BackupProblem.NoKey, BackupProblem.Failed -> UiR.string.backup_failed
+                    },
+                )
+            },
+            running = running,
+            hasKey = !keyRead || key != null,
+        )
+        BackupScreen(
+            page, state, key, onBack, onOpen,
+            onFolder = { runCatching { pick.launch(config.folder) }.onFailure { showNotice(getString(UiR.string.folder_picker_missing)) } },
+            onFrequency = {
+                Backups.setEvery(
+                    this, when (it) {
+                        BackupFrequency.Off -> BackupEvery.Off
+                        BackupFrequency.Daily -> BackupEvery.Daily
+                        BackupFrequency.Weekly -> BackupEvery.Weekly
+                    },
+                )
+                onBack()
+            },
+            onKeep = { Backups.setKeep(this, it); onBack() },
+            onBackUpNow = {
+                // The activity's scope: leaving the screen does not stop a backup half-way.
+                lifecycleScope.launch {
+                    val problem = Backups.backUp(this@MainActivity, client)
+                    showNotice(getString(if (problem == null) UiR.string.backup_done else UiR.string.backup_failed))
+                }
+            },
+            onRestore = onRestore,
+        )
+    }
+
+    @Composable
+    private fun RestorePage(client: SignalClient, onBack: () -> Unit, onDone: () -> Unit) {
+        var state by remember { mutableStateOf<RestoreUi>(RestoreUi.PickFolder) }
+        var snapshot by remember { mutableStateOf<com.kongeskog.still.bridge.BackupSnapshot?>(null) }
+        val busy = state is RestoreUi.Working
+        val status by client.linkTransferStatus.collectAsState()
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            lifecycleScope.launch {
+                val found = Backups.newestSnapshot(this@MainActivity, uri)
+                snapshot = found
+                state = if (found == null) RestoreUi.NoBackup else RestoreUi.EnterKey(
+                    android.text.format.DateFormat.getMediumDateFormat(this@MainActivity).format(Date(found.at)),
+                )
+            }
+        }
+        BackHandler(enabled = busy) {}
+        val shown = (state as? RestoreUi.Working)?.let { w -> if (w.text == getString(UiR.string.restore_reading)) RestoreUi.Working(status ?: w.text) else w } ?: state
+        RestoreScreen(
+            shown,
+            onBack = { if (!busy) onBack() },
+            onPickFolder = { runCatching { pick.launch(null) }.onFailure { showNotice(getString(UiR.string.folder_picker_missing)) } },
+            onRestore = { key ->
+                val found = snapshot ?: return@RestoreScreen
+                val entered = state as? RestoreUi.EnterKey
+                state = RestoreUi.Working(getString(UiR.string.restore_reading))
+                lifecycleScope.launch {
+                    Backups.restore(this@MainActivity, client, found, key) { step ->
+                        state = when (step) {
+                            is RestoreStep.Reading -> RestoreUi.Working(getString(UiR.string.restore_reading))
+                            is RestoreStep.Media -> RestoreUi.Working(getString(UiR.string.restore_media, step.done, step.total))
+                            is RestoreStep.Done -> RestoreUi.Done(getString(UiR.string.restore_done, step.messages, step.media))
+                            is RestoreStep.Problem -> when (step.problem) {
+                                RestoreProblem.InvalidKey -> RestoreUi.EnterKey(entered?.date.orEmpty(), getString(UiR.string.restore_invalid_key))
+                                RestoreProblem.WrongKey -> RestoreUi.EnterKey(entered?.date.orEmpty(), getString(UiR.string.restore_wrong_key))
+                                RestoreProblem.OtherAccount -> RestoreUi.Failed(getString(UiR.string.restore_other_account))
+                                RestoreProblem.NoBackup -> RestoreUi.NoBackup
+                                RestoreProblem.Damaged, RestoreProblem.Failed -> RestoreUi.Failed(getString(UiR.string.restore_damaged))
+                            }
+                        }
+                    }
+                }
+            },
+            onDone = onDone,
+        )
+    }
 
     private fun profileUi(p: com.kongeskog.still.bridge.Profile) = ProfileUi.Ready(p.givenName, p.familyName, p.about, p.username)
     private var lastArchived: List<com.kongeskog.still.bridge.ThreadSummary>? = null
@@ -2295,6 +2421,7 @@ class MainActivity : ComponentActivity() {
         onBack: () -> Unit, onOpen: (SettingsPage) -> Unit, onChecks: () -> Unit, onRelink: () -> Unit, onMakeMain: () -> Unit,
         onScan: () -> Unit, devicesVersion: Int, linkOutcome: String?,
         onProfile: () -> Unit = {},
+        onBackups: () -> Unit = {},
     ) {
         val account by client.account.collectAsState()
         val connection by client.connection.collectAsState()
@@ -2397,6 +2524,7 @@ class MainActivity : ComponentActivity() {
             override fun scanDevice() = onScan()
             override fun refreshDevices() = refreshDevices()
             override fun profile() = onProfile()
+            override fun backups() = onBackups()
             override fun removeDevice(id: Int) {
                 if (deviceBusy) return
                 scope.launch {

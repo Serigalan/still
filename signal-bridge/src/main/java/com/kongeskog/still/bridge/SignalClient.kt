@@ -1114,6 +1114,25 @@ class SignalClient private constructor(private val context: Context) {
         }
     }
 
+    /** The account's recovery key in groups of four; null when Still does not have it. */
+    suspend fun recoveryKey(): String? = withContext(Dispatchers.IO) { runCatching { core().recoveryKey() }.getOrNull() }
+
+    /** Writes a backup snapshot into [staging]; media named in [existing] are not written again. */
+    internal suspend fun writeLocalBackup(staging: String, existing: List<String>) = withContext(Dispatchers.IO) {
+        runCatching { core().writeLocalBackup(staging, existing) }.getOrNull()
+    }
+
+    /** Imports the `metadata` and `main` copied into [staging]. */
+    internal suspend fun readLocalBackup(staging: String, recoveryKey: String) = withContext(Dispatchers.IO) {
+        runCatching { core().readLocalBackup(staging, recoveryKey) }.getOrNull()
+    }
+
+    internal suspend fun restoreBackupMedia(name: String, path: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching { core().restoreBackupMedia(name, path) }.getOrDefault(false)
+    }
+
+    internal suspend fun finishBackupRestore() = withContext(Dispatchers.IO) { runCatching { core().finishBackupRestore() } }
+
     /** The account's profile as Signal has it; null without connection. */
     suspend fun ownProfile(): Profile? = withContext(Dispatchers.IO) {
         runCatching { core().ownProfile() }.getOrNull()?.let { Profile(it.givenName, it.familyName, it.about, it.username, it.hasAvatar) }

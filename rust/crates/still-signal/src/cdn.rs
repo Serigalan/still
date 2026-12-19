@@ -44,11 +44,23 @@ pub fn padded_attachment_size(size: usize) -> usize {
 
 /// Encrypts attachment bytes into Signal's CDN wire format: `IV (16) || AES-256-CBC(padded) || HMAC-SHA256(32)`.
 pub fn encrypt_attachment(plaintext: &[u8]) -> Result<EncryptedAttachment> {
-    let mut rng = rand::rng();
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
+    rand::RngCore::fill_bytes(&mut rand::rng(), &mut *key);
+    let wire = encrypt_attachment_with_key(plaintext, &key)?;
+    let digest: [u8; 32] = Sha256::digest(&wire).into();
+    Ok(EncryptedAttachment {
+        ciphertext: wire,
+        key,
+        digest,
+        plaintext_len: plaintext.len(),
+    })
+}
+
+/// Encrypts attachment bytes with a given 64-byte key into the same wire format, as Signal's
+/// local backups store their files.
+pub fn encrypt_attachment_with_key(plaintext: &[u8], key: &[u8; KEY_LEN]) -> Result<Vec<u8>> {
     let mut iv = [0u8; IV_LEN];
-    rand::RngCore::fill_bytes(&mut rng, &mut *key);
-    rand::RngCore::fill_bytes(&mut rng, &mut iv);
+    rand::RngCore::fill_bytes(&mut rand::rng(), &mut iv);
 
     let aes_key: [u8; 32] = key[..32].try_into().expect("32 bytes");
     let mac_key: [u8; 32] = key[32..64].try_into().expect("32 bytes");
@@ -67,15 +79,7 @@ pub fn encrypt_attachment(plaintext: &[u8]) -> Result<EncryptedAttachment> {
     let mut mac = HmacSha256::new_from_slice(&mac_key).expect("valid key");
     mac.update(&wire);
     wire.extend_from_slice(&mac.finalize().into_bytes());
-
-    let digest: [u8; 32] = Sha256::digest(&wire).into();
-
-    Ok(EncryptedAttachment {
-        ciphertext: wire,
-        key,
-        digest,
-        plaintext_len: plaintext.len(),
-    })
+    Ok(wire)
 }
 
 /// Verifies SHA-256 digest and HMAC-SHA256, then decrypts a Signal CDN attachment blob.
@@ -98,6 +102,22 @@ pub fn decrypt_attachment(
         || actual_digest.as_slice().ct_eq(expected_digest).unwrap_u8() != 1
     {
         return Err(SignalError::Crypto("attachment SHA-256 digest mismatch"));
+    }
+    open_attachment(wire, key, unpadded_size)
+}
+
+/// Verifies HMAC-SHA256 and decrypts an attachment blob whose digest is not known, such as a
+/// file of a local backup; the caller checks the plaintext's hash instead.
+pub fn open_attachment(
+    wire: &[u8],
+    key: &[u8],
+    unpadded_size: Option<usize>,
+) -> Result<Zeroizing<Vec<u8>>> {
+    if key.len() != KEY_LEN {
+        return Err(SignalError::Crypto("attachment key must be 64 bytes"));
+    }
+    if wire.len() <= IV_LEN + MAC_LEN {
+        return Err(SignalError::Crypto("attachment ciphertext too short"));
     }
 
     let aes_key: [u8; 32] = key[..32].try_into().expect("32 bytes");

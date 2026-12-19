@@ -9,6 +9,7 @@ pub mod directory;
 pub mod env;
 pub mod groups;
 pub mod keys;
+pub mod local_backup;
 pub mod lookup;
 pub mod messages;
 pub mod profile;

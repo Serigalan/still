@@ -59,6 +59,8 @@ mod group_admin;
 pub use group_admin::{GroupInfo, GroupLinkInfo, GroupStanding, JoinResult};
 mod profile;
 pub use profile::{Profile, ProfileResult};
+mod backup;
+pub use backup::{BackupRead, BackupWrite};
 pub use still_signal::groups::{JoinInfo, LinkAccess, LinkProblem};
 
 const SETTING_NOTIFICATIONS: &str = "setting.notifications";
@@ -487,6 +489,8 @@ pub struct StillEngine {
     session: StdMutex<Option<Arc<RunningSession>>>,
     link_task: StdMutex<Option<JoinHandle<()>>>,
     link_other_cancel: Arc<AtomicBool>,
+    /// Media of a backup being restored, by file name, until the app hands each file in.
+    backup_media: StdMutex<std::collections::HashMap<String, Vec<crate::history::PendingMedia>>>,
 }
 
 impl StillEngine {
@@ -553,6 +557,7 @@ impl StillEngine {
             session: StdMutex::new(None),
             link_task: StdMutex::new(None),
             link_other_cancel: Arc::new(AtomicBool::new(false)),
+            backup_media: StdMutex::default(),
         })
     }
 

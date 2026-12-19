@@ -370,6 +370,26 @@ pub struct FfiProfileResult {
     pub username: Option<String>,
 }
 
+/// A snapshot written to the staging folder. `outcome`: 0 written, 1 no recovery key, 2 failed.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiBackupWrite {
+    pub outcome: i32,
+    pub messages: u32,
+    pub media: Vec<String>,
+    pub new_media: Vec<String>,
+}
+
+/// A snapshot read. `outcome`: 0 read, 1 not a recovery key, 2 wrong key, 3 another account,
+/// 4 damaged, 5 failed.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiBackupRead {
+    pub outcome: i32,
+    pub messages: u32,
+    pub media: Vec<String>,
+}
+
 fn map_profile_result(r: still_core::engine::ProfileResult) -> FfiProfileResult {
     use still_core::engine::ProfileResult;
     let (outcome, username) = match r {
@@ -1384,6 +1404,68 @@ impl StillCore {
     /// Joins a group by its link, or asks to. Waits for the server.
     pub fn join_group(&self, url: String) -> FfiJoinResult {
         map_join(self.inner.join_group(&url))
+    }
+
+    /// The account's recovery key in groups of four, if Still has it.
+    pub fn recovery_key(&self) -> Option<String> {
+        self.inner.recovery_key()
+    }
+
+    /// Writes a backup snapshot into `staging`; media named in `existing` are not written again.
+    pub fn write_local_backup(&self, staging: String, existing: Vec<String>) -> FfiBackupWrite {
+        use still_core::engine::BackupWrite;
+        match self.inner.write_local_backup(&staging, existing) {
+            BackupWrite::Written {
+                messages,
+                media,
+                new_media,
+            } => FfiBackupWrite {
+                outcome: 0,
+                messages: messages as u32,
+                media,
+                new_media,
+            },
+            BackupWrite::NoKey => FfiBackupWrite {
+                outcome: 1,
+                messages: 0,
+                media: Vec::new(),
+                new_media: Vec::new(),
+            },
+            BackupWrite::Failed => FfiBackupWrite {
+                outcome: 2,
+                messages: 0,
+                media: Vec::new(),
+                new_media: Vec::new(),
+            },
+        }
+    }
+
+    /// Imports the `metadata` and `main` copied into `staging`.
+    pub fn read_local_backup(&self, staging: String, recovery_key: String) -> FfiBackupRead {
+        use still_core::engine::BackupRead;
+        let (outcome, messages, media) = match self.inner.read_local_backup(&staging, &recovery_key)
+        {
+            BackupRead::Read { messages, media } => (0, messages as u32, media),
+            BackupRead::InvalidKey => (1, 0, Vec::new()),
+            BackupRead::WrongKey => (2, 0, Vec::new()),
+            BackupRead::OtherAccount => (3, 0, Vec::new()),
+            BackupRead::Damaged => (4, 0, Vec::new()),
+            BackupRead::Failed => (5, 0, Vec::new()),
+        };
+        FfiBackupRead {
+            outcome,
+            messages,
+            media,
+        }
+    }
+
+    /// Reads one media file copied out of the backup folder to `path`, then removes the copy.
+    pub fn restore_backup_media(&self, name: String, path: String) -> bool {
+        self.inner.restore_backup_media(&name, &path)
+    }
+
+    pub fn finish_backup_restore(&self) {
+        self.inner.finish_backup_restore()
     }
 
     /// The account's profile as Signal has it. Waits for the server; none without connection.

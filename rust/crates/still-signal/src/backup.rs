@@ -61,8 +61,15 @@ pub struct BackupArchiveSecrets {
 
 /// Derives `(hmac_key, aes_key)` matching Signal's `MessageBackupKey::derive(&BackupKey(key), &id, None)`.
 pub fn derive_history_backup_secrets(ephemeral_key: [u8; 32], aci: Aci) -> BackupArchiveSecrets {
-    let backup_key = BackupKey::<1>(ephemeral_key);
-    let backup_id = backup_key.derive_backup_id(&aci);
+    let backup_id = BackupKey::<1>(ephemeral_key).derive_backup_id(&aci);
+    derive_backup_secrets_for_id(ephemeral_key, backup_id.0)
+}
+
+/// Derives `(hmac_key, aes_key)` for a backup whose ID is already known, as a local backup's
+/// metadata file gives it.
+pub fn derive_backup_secrets_for_id(key: [u8; 32], backup_id: [u8; 16]) -> BackupArchiveSecrets {
+    let backup_key = BackupKey::<1>(key);
+    let backup_id = libsignal_account_keys::BackupId(backup_id);
 
     let mut full = Zeroizing::new([0u8; 64]);
     let mut info = Vec::with_capacity(BACKUP_ENC_DST.len() + backup_id.0.len());

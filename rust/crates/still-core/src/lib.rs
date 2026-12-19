@@ -12,6 +12,7 @@ pub mod history;
 pub mod history_export;
 pub mod labels;
 pub mod linking;
+pub mod local_backup;
 pub mod mentions;
 pub mod numbers;
 pub mod platform;
@@ -2125,6 +2126,201 @@ mod tests {
                 .with_conn(|c| ChatDao::new(c).has_pending_send_for_unfetched_group())
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn a_local_backup_restores_messages_and_media_into_a_new_install() {
+        use crate::local_backup::{
+            FILES_FILE, MAIN_FILE, MEDIA_DIR, METADATA_FILE, RestoreProblem, read_backup,
+            recovery_key, restore_media, write_backup,
+        };
+        use still_store::chats::{AttachmentRow, MessageRow, RecipientRow};
+
+        let src_db = TempDb::new("local_backup_src");
+        let src = src_db.open(0x71);
+        let dst_db = TempDb::new("local_backup_dst");
+        let dst = dst_db.open(0x72);
+        let other_db = TempDb::new("local_backup_other");
+        let other = other_db.open(0x73);
+
+        let self_aci = Aci::from_uuid_bytes([0x51; 16]).service_id_string();
+        let alice_aci = Aci::from_uuid_bytes([0x52; 16]).service_id_string();
+        let pool = AccountEntropyPool::generate(&mut rand::rng()).to_string();
+        let base = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64
+            - 60_000;
+        let dir = std::env::temp_dir().join(format!(
+            "still-local-backup-{}",
+            rand::Rng::random::<u64>(&mut rand::rng())
+        ));
+        let transport = Arc::new(SignalTransport::production().unwrap());
+        let src_att = crate::attachments::AttachmentManager::new(
+            src.clone(),
+            Arc::clone(&transport),
+            dir.join("src_att"),
+        );
+        let picture = b"a grey picture of the sea".to_vec();
+        let vaulted = src_att.vault_outgoing_bytes("pic", &picture).unwrap();
+
+        for (store, aci) in [(&src, &self_aci), (&dst, &self_aci), (&other, &alice_aci)] {
+            store
+                .with_conn(|conn| {
+                    let acct = AccountDao::new(conn);
+                    acct.put_str(keys::ACI, aci)?;
+                    acct.put_bytes(keys::PROFILE_KEY, &[0x11u8; 32])?;
+                    acct.put_bytes(keys::MEDIA_ROOT_BACKUP_KEY, &[0x22u8; 32])?;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        src.transaction(|conn| {
+            AccountDao::new(conn).put_str(keys::ACCOUNT_ENTROPY_POOL, &pool)?;
+            let dao = ChatDao::new(conn);
+            let alice = dao.insert_recipient(&RecipientRow {
+                id: 0,
+                aci: Some(alice_aci.clone()),
+                pni: None,
+                e164: Some("+15550000002".into()),
+                name: Some("Alice".into()),
+                profile_key: None,
+                profile_name: None,
+                profile_fetched_at: 0,
+                expire_timer_version: 1,
+            })?;
+            let tid = dao.insert_thread(&ThreadRow {
+                id: 0,
+                recipient_id: Some(alice),
+                group_id: None,
+                group_master_key: None,
+                title: None,
+                last_message_at: base,
+                snippet: None,
+                unread: 0,
+                expire_timer: 0,
+                group_revision: -1,
+                can_edit: false,
+                muted: false,
+                pinned: false,
+                blocked: false,
+                archived: false,
+            })?;
+            for (i, body) in ["Hello", "Look"].iter().enumerate() {
+                let mid = dao.insert_message(&MessageRow {
+                    id: 0,
+                    thread_id: tid,
+                    sender_id: Some(alice),
+                    sent_at: base + i as i64,
+                    received_at: base + i as i64,
+                    body: Some((*body).into()),
+                    attachment_count: i as i32,
+                    status: MESSAGE_STATUS_DELIVERED,
+                    expires_in: 0,
+                    expire_started_at: None,
+                    unread: false,
+                    quote_text: None,
+                    quote_author_id: None,
+                    edited: false,
+                    quote_sent_at: None,
+                    kind: still_store::chats::MESSAGE_KIND_NORMAL,
+                    revision_at: None,
+                })?;
+                if i == 1 {
+                    dao.insert_attachment(&AttachmentRow {
+                        id: 0,
+                        message_id: mid,
+                        pointer: None,
+                        content_type: "image/jpeg".into(),
+                        file_name: Some("sea.jpg".into()),
+                        size: picture.len() as i64,
+                        voice_note: false,
+                        local_path: Some(vaulted.to_string_lossy().into_owned()),
+                    })?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        // Writing: the archive passes Signal's validator inside write_backup.
+        let staging = dir.join("staging");
+        let written = write_backup(&src, &src_att, &staging, &Default::default(), || false)
+            .await
+            .unwrap();
+        assert_eq!(written.messages, 2);
+        assert_eq!(written.media.len(), 1);
+        assert_eq!(written.new_media, written.media);
+        let name = written.media[0].clone();
+        let wire = std::fs::read(staging.join(MEDIA_DIR).join(&name)).unwrap();
+        let metadata = std::fs::read(staging.join(METADATA_FILE)).unwrap();
+        let main = std::fs::read(staging.join(MAIN_FILE)).unwrap();
+        assert_eq!(
+            still_signal::local_backup::parse_files_list(
+                &std::fs::read(staging.join(FILES_FILE)).unwrap()
+            ),
+            vec![name.clone()]
+        );
+
+        // A file the folder has already is not written again.
+        let again = write_backup(
+            &src,
+            &src_att,
+            &dir.join("staging2"),
+            &[name.clone()].into_iter().collect(),
+            || false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(again.media, vec![name.clone()]);
+        assert!(again.new_media.is_empty());
+
+        // Reading into a new install of the same account, with the key as written down.
+        let shown = recovery_key(&src).unwrap().unwrap();
+        let labels = crate::labels::Labels::default();
+        let wrong = AccountEntropyPool::generate(&mut rand::rng()).to_string();
+        assert!(matches!(
+            read_backup(&dst, &wrong, &metadata, &main, &labels, &mut |_| {}),
+            Err(RestoreProblem::WrongKey)
+        ));
+        assert!(matches!(
+            read_backup(&dst, "1234", &metadata, &main, &labels, &mut |_| {}),
+            Err(RestoreProblem::InvalidKey)
+        ));
+        assert!(matches!(
+            read_backup(&other, &shown, &metadata, &main, &labels, &mut |_| {}),
+            Err(RestoreProblem::OtherAccount)
+        ));
+        let (messages, pending) = read_backup(
+            &dst,
+            &shown.to_uppercase(),
+            &metadata,
+            &main,
+            &labels,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(messages, 2);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].name, name);
+
+        let dst_att =
+            crate::attachments::AttachmentManager::new(dst.clone(), transport, dir.join("dst_att"));
+        assert_eq!(restore_media(&dst, &dst_att, &pending, &wire).unwrap(), 1);
+        let row = dst
+            .with_conn(|conn| ChatDao::new(conn).attachment(pending[0].attachment_id))
+            .unwrap()
+            .unwrap();
+        let back = dst_att
+            .read_attachment_bytes(std::path::Path::new(row.local_path.as_deref().unwrap()))
+            .unwrap();
+        assert_eq!(&*back, &picture);
+
+        // Reading it twice adds nothing.
+        let (twice, more) =
+            read_backup(&dst, &shown, &metadata, &main, &labels, &mut |_| {}).unwrap();
+        assert_eq!((twice, more.len()), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -437,6 +437,8 @@ interface SettingsActions {
     fun refreshDevices()
     /** Opens the account's profile: name, "About" and username. */
     fun profile() {}
+    /** Opens the backup settings. */
+    fun backups() {}
 }
 
 /** Settings as plain rows, one topic per screen. Labels only: a row says what it is and nothing more. */
@@ -464,6 +466,7 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                     NavRow(stringResource(R.string.privacy)) { onOpen(SettingsPage.Privacy) }
                     NavRow(stringResource(R.string.notifications)) { onOpen(SettingsPage.Notifications) }
                     NavRow(stringResource(R.string.chats)) { onOpen(SettingsPage.Chats) }
+                    NavRow(stringResource(R.string.backups), onClick = actions::backups)
                     NavRow(stringResource(R.string.about)) { onOpen(SettingsPage.About) }
                 }
                 SettingsPage.Account -> {
@@ -577,7 +580,7 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
 
 /** A paragraph of explanation between the rows of a settings page. */
 @Composable
-private fun HelpText(text: String) =
+internal fun HelpText(text: String) =
     TextMMD(text, Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.bodyLarge)
 
 private fun pageKeysLabel(mode: PageKeysMode) = when (mode) {
