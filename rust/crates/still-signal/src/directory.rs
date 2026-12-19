@@ -569,13 +569,44 @@ pub fn parse_device_contacts_stream(data: &[u8]) -> Result<Vec<ContactDetails>> 
 // --- Groups v2 ---
 
 /// Decrypted group state needed by Still's `thread` and `group_member` tables.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DecryptedGroupState {
     pub title: Option<String>,
     pub revision: u32,
     pub expire_timer_secs: u32,
     pub members: Vec<DecryptedGroupMember>,
     pub attributes_open_to_members: bool,
+    pub description: Option<String>,
+    /// Only admins may send messages.
+    pub announcements_only: bool,
+    /// Empty when the group never had a link.
+    pub invite_link_password: Vec<u8>,
+    /// `AccessControl.AccessRequired` for changing the name, timer and description.
+    pub access_attributes: i32,
+    /// `AccessControl.AccessRequired` for adding members.
+    pub access_members: i32,
+    /// `AccessControl.AccessRequired` for joining by link: ANY, ADMINISTRATOR (approval) or off.
+    pub access_link: i32,
+    /// People invited who have not accepted yet.
+    pub invited: Vec<DecryptedInvite>,
+    /// People who asked to join by link and wait for an admin.
+    pub requesting: Vec<DecryptedJoinRequest>,
+}
+
+/// Someone invited to a group, by their ACI or, when added by phone number, their PNI.
+#[derive(Debug, Clone)]
+pub struct DecryptedInvite {
+    pub invitee: libsignal_core::ServiceId,
+    pub added_by: Option<Aci>,
+    pub timestamp: u64,
+}
+
+/// Someone who asked to join a group by its link.
+#[derive(Debug, Clone)]
+pub struct DecryptedJoinRequest {
+    pub aci: Aci,
+    pub profile_key: Option<[u8; 32]>,
+    pub timestamp: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -788,7 +819,7 @@ pub struct GroupCandidate {
     pub credential: Option<ExpiringProfileKeyCredential>,
 }
 
-fn random_32() -> [u8; 32] {
+pub(crate) fn random_32() -> [u8; 32] {
     let mut buf = [0u8; 32];
     rand::RngCore::fill_bytes(&mut rand::rng(), &mut buf);
     buf
@@ -796,7 +827,7 @@ fn random_32() -> [u8; 32] {
 
 /// Encrypts a group attribute (title, timer) the way official clients do: the plaintext carries
 /// a 4-byte padding-length prefix, which `encrypt_blob` alone would leave out.
-fn encrypt_group_attribute(
+pub(crate) fn encrypt_group_attribute(
     params: &GroupSecretParams,
     attribute: &gp::GroupAttributeBlob,
 ) -> Vec<u8> {
@@ -808,7 +839,7 @@ fn encrypt_group_attribute(
 /// Still 0.2.0-0.2.3 wrote attributes without the padding prefix, so those are read as a fallback.
 /// The two cannot be confused: an unpadded attribute starts with a protobuf tag, which as a
 /// padding length always exceeds the blob.
-fn decrypt_group_attribute_blob(
+pub(crate) fn decrypt_group_attribute_blob(
     params: &GroupSecretParams,
     ciphertext: &[u8],
 ) -> Option<gp::GroupAttributeBlob> {
@@ -819,7 +850,7 @@ fn decrypt_group_attribute_blob(
     gp::GroupAttributeBlob::decode(plaintext.as_slice()).ok()
 }
 
-fn build_member_proto(
+pub(crate) fn build_member_proto(
     params: &GroupSecretParams,
     candidate: &GroupCandidate,
     role: gp::member::Role,
@@ -1145,12 +1176,71 @@ pub fn decrypt_group_proto(
         .as_ref()
         .is_some_and(|ac| ac.attributes == gp::access_control::AccessRequired::Member as i32);
 
+    let description = if group.description.is_empty() {
+        None
+    } else {
+        match decrypt_group_attribute_blob(&params, &group.description) {
+            Some(gp::GroupAttributeBlob {
+                content: Some(gp::group_attribute_blob::Content::DescriptionText(d)),
+            }) if !d.trim().is_empty() => Some(d),
+            _ => None,
+        }
+    };
+    let decrypt_sid = |bytes: &[u8]| {
+        zkgroup::deserialize(bytes)
+            .ok()
+            .and_then(|ct| params.decrypt_service_id(ct).ok())
+    };
+    let invited = group
+        .members_pending_profile_key
+        .iter()
+        .filter_map(|p| {
+            let invitee = decrypt_sid(&p.member.as_ref()?.user_id)?;
+            let added_by = match decrypt_sid(&p.added_by_user_id) {
+                Some(libsignal_core::ServiceId::Aci(aci)) => Some(aci),
+                _ => None,
+            };
+            Some(DecryptedInvite {
+                invitee,
+                added_by,
+                timestamp: p.timestamp,
+            })
+        })
+        .collect();
+    let requesting = group
+        .members_pending_admin_approval
+        .iter()
+        .filter_map(|r| {
+            let libsignal_core::ServiceId::Aci(aci) = decrypt_sid(&r.user_id)? else {
+                return None;
+            };
+            let profile_key = zkgroup::deserialize(&r.profile_key)
+                .ok()
+                .and_then(|pk_ct| params.decrypt_profile_key(pk_ct, aci).ok())
+                .map(|pk| pk.bytes);
+            Some(DecryptedJoinRequest {
+                aci,
+                profile_key,
+                timestamp: r.timestamp,
+            })
+        })
+        .collect();
+    let access = group.access_control.unwrap_or_default();
+
     Ok(DecryptedGroupState {
         title,
         revision: group.version,
         expire_timer_secs,
         members,
         attributes_open_to_members,
+        description,
+        announcements_only: group.announcements_only,
+        invite_link_password: group.invite_link_password.clone(),
+        access_attributes: access.attributes,
+        access_members: access.members,
+        access_link: access.add_from_invite_link,
+        invited,
+        requesting,
     })
 }
 

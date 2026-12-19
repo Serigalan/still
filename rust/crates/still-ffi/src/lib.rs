@@ -309,6 +309,136 @@ pub struct FfiFindResult {
     pub thread_id: i64,
 }
 
+/// A group's details beyond its name and members. `standing`: 0 member, 1 invited, 2 asked to
+/// join, 3 not in it. `link_access`: 0 off, 1 anyone joins, 2 an admin approves.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiGroupInfo {
+    pub description: Option<String>,
+    pub announcements_only: bool,
+    pub admin: bool,
+    pub standing: i32,
+    pub invited_by: Option<String>,
+    pub can_send: bool,
+    pub can_add: bool,
+    pub link: Option<String>,
+    pub link_access: i32,
+    pub admins: Vec<i64>,
+    pub requests: Vec<FfiMember>,
+    pub invited: Vec<FfiMember>,
+}
+
+/// What a group link leads to. `outcome`: 0 can join, 1 already a member (`thread_id`),
+/// 2 link not active, 3 removed by an admin, 4 no such group, 5 not a group link, 6 no network.
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiGroupLink {
+    pub outcome: i32,
+    pub thread_id: i64,
+    pub title: String,
+    pub description: Option<String>,
+    pub member_count: i32,
+    pub approval: bool,
+    pub requested: bool,
+}
+
+/// How joining by link went. `outcome`: 0 joined, 1 asked, else as [`FfiGroupLink`].
+#[data]
+#[derive(Clone, Debug)]
+pub struct FfiJoinResult {
+    pub outcome: i32,
+    pub thread_id: i64,
+}
+
+fn link_problem(p: still_core::engine::LinkProblem) -> i32 {
+    use still_core::engine::LinkProblem;
+    match p {
+        LinkProblem::NotActive => 2,
+        LinkProblem::Banned => 3,
+        LinkProblem::Gone => 4,
+    }
+}
+
+fn link_access_code(a: still_core::engine::LinkAccess) -> i32 {
+    use still_core::engine::LinkAccess;
+    match a {
+        LinkAccess::Off => 0,
+        LinkAccess::Anyone => 1,
+        LinkAccess::Approval => 2,
+    }
+}
+
+fn map_group_info(g: still_core::engine::GroupInfo) -> FfiGroupInfo {
+    use still_core::engine::GroupStanding;
+    let members = |list: Vec<still_core::engine::Member>| {
+        list.into_iter()
+            .map(|m| FfiMember {
+                id: m.id,
+                name: m.name,
+            })
+            .collect()
+    };
+    FfiGroupInfo {
+        description: g.description,
+        announcements_only: g.announcements_only,
+        admin: g.admin,
+        standing: match g.standing {
+            GroupStanding::Member => 0,
+            GroupStanding::Invited => 1,
+            GroupStanding::Requested => 2,
+            GroupStanding::Gone => 3,
+        },
+        invited_by: g.invited_by,
+        can_send: g.can_send,
+        can_add: g.can_add,
+        link: g.link,
+        link_access: link_access_code(g.link_access),
+        admins: g.admins,
+        requests: members(g.requests),
+        invited: members(g.invited),
+    }
+}
+
+fn map_group_link(l: still_core::engine::GroupLinkInfo) -> FfiGroupLink {
+    use still_core::engine::GroupLinkInfo;
+    let empty = |outcome: i32, thread_id: i64| FfiGroupLink {
+        outcome,
+        thread_id,
+        title: String::new(),
+        description: None,
+        member_count: 0,
+        approval: false,
+        requested: false,
+    };
+    match l {
+        GroupLinkInfo::Join(info) => FfiGroupLink {
+            outcome: 0,
+            thread_id: 0,
+            title: info.title,
+            description: info.description,
+            member_count: info.member_count as i32,
+            approval: info.approval,
+            requested: info.requested,
+        },
+        GroupLinkInfo::Member(tid) => empty(1, tid),
+        GroupLinkInfo::Problem(p) => empty(link_problem(p), 0),
+        GroupLinkInfo::Invalid => empty(5, 0),
+        GroupLinkInfo::NetworkError => empty(6, 0),
+    }
+}
+
+fn map_join(j: still_core::engine::JoinResult) -> FfiJoinResult {
+    use still_core::engine::JoinResult;
+    let (outcome, thread_id) = match j {
+        JoinResult::Joined(tid) => (0, tid),
+        JoinResult::Requested(tid) => (1, tid),
+        JoinResult::Problem(p) => (link_problem(p), 0),
+        JoinResult::Invalid => (5, 0),
+        JoinResult::NetworkError => (6, 0),
+    };
+    FfiJoinResult { outcome, thread_id }
+}
+
 fn map_find(found: still_core::engine::FindOutcome) -> FfiFindResult {
     use still_core::engine::FindOutcome;
     let (outcome, thread_id) = match found {
@@ -1155,6 +1285,77 @@ impl StillCore {
 
     pub fn rename_group(&self, thread_id: i64, name: String) {
         self.inner.rename_group(thread_id, &name);
+    }
+
+    pub fn group_info(&self, thread_id: i64) -> Result<Option<FfiGroupInfo>, StillFfiError> {
+        Ok(self
+            .inner
+            .group_info(thread_id)
+            .map_err(to_ffi_err)?
+            .map(map_group_info))
+    }
+
+    pub fn set_member_admin(&self, thread_id: i64, member_id: i64, admin: bool) {
+        self.inner.set_member_admin(thread_id, member_id, admin);
+    }
+
+    pub fn set_group_description(&self, thread_id: i64, text: String) {
+        self.inner.set_group_description(thread_id, &text);
+    }
+
+    pub fn set_announcements_only(&self, thread_id: i64, on: bool) {
+        self.inner.set_announcements_only(thread_id, on);
+    }
+
+    /// `access`: 0 off, 1 anyone joins, 2 an admin approves. `reset` makes a new link.
+    pub fn set_group_link(&self, thread_id: i64, access: i32, reset: bool) {
+        use still_core::engine::LinkAccess;
+        let access = match access {
+            1 => LinkAccess::Anyone,
+            2 => LinkAccess::Approval,
+            _ => LinkAccess::Off,
+        };
+        self.inner.set_group_link(thread_id, access, reset);
+    }
+
+    pub fn answer_join_request(&self, thread_id: i64, member_id: i64, approve: bool) {
+        self.inner
+            .answer_join_request(thread_id, member_id, approve);
+    }
+
+    pub fn revoke_group_invite(&self, thread_id: i64, member_id: i64) {
+        self.inner.revoke_group_invite(thread_id, member_id);
+    }
+
+    pub fn accept_group_invite(&self, thread_id: i64) {
+        self.inner.accept_group_invite(thread_id);
+    }
+
+    pub fn decline_group_invite(&self, thread_id: i64) {
+        self.inner.decline_group_invite(thread_id);
+    }
+
+    pub fn cancel_join_request(&self, thread_id: i64) {
+        self.inner.cancel_join_request(thread_id);
+    }
+
+    pub fn refresh_group(&self, thread_id: i64) {
+        self.inner.refresh_group(thread_id);
+    }
+
+    /// What a group link leads to. Waits for the server.
+    pub fn group_link_info(&self, url: String) -> FfiGroupLink {
+        map_group_link(self.inner.group_link_info(&url))
+    }
+
+    /// Joins a group by its link, or asks to. Waits for the server.
+    pub fn join_group(&self, url: String) -> FfiJoinResult {
+        map_join(self.inner.join_group(&url))
+    }
+
+    /// This account's own entry among recipients, if it has one.
+    pub fn own_recipient(&self) -> Result<Option<i64>, StillFfiError> {
+        self.inner.own_recipient().map_err(to_ffi_err)
     }
 
     pub fn add_group_member(&self, thread_id: i64, contact_id: i64) {

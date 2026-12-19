@@ -13,6 +13,7 @@ pub mod account;
 pub mod attachments;
 pub mod call_links;
 pub mod chats;
+pub mod groups;
 pub mod protocol;
 pub mod schema;
 
@@ -27,6 +28,7 @@ pub use account::AccountDao;
 pub use attachments::AttachmentVault;
 pub use call_links::{CallLinkDao, CallLinkRow};
 pub use chats::{ChatDao, EnvelopeDao};
+pub use groups::{GroupDao, GroupInfoRow, GroupSelf, PendingRow};
 pub use protocol::{PreKeyDao, SignalProtocolStore};
 
 /// Exact raw symmetric key length (256 bits) required for post-quantum symmetric security.

@@ -302,6 +302,9 @@ fun ConversationScreen(
     onShowOnMap: ((GeoPoint) -> Unit)? = null,
     /** Set while the conversation is a message request: its answer takes the composer's place. */
     onRequest: ((RequestChoice) -> Unit)? = null,
+    /** Set in a group this account cannot write to: what stands in the composer's place. */
+    groupBar: GroupBar? = null,
+    onGroupBar: (GroupBarChoice) -> Unit = {},
     /** How fast voice notes play, and the button that changes it while one plays. */
     voiceSpeed: Float = 1f,
     onVoiceSpeed: () -> Unit = {},
@@ -454,6 +457,8 @@ fun ConversationScreen(
         HorizontalDividerMMD()
         if (onRequest != null) {
             RequestBar(title, onRequest)
+        } else if (groupBar != null) {
+            GroupBarView(groupBar, onGroupBar)
         } else if (onSend == null) {
             Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                 TextMMD(stringResource(R.string.sending_is_off_in_settings), style = MaterialTheme.typography.bodyMedium)

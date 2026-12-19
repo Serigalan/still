@@ -134,6 +134,19 @@ data class DetailsUi(
     /** A group we are still in. */
     val canLeave: Boolean = false,
     val members: List<ContactItem>,
+    /** A group's description; null when it has none. */
+    val description: String? = null,
+    /** This account is an admin of the group. */
+    val admin: Boolean = false,
+    /** This account may add people to the group. */
+    val canAdd: Boolean = false,
+    val announcementsOnly: Boolean = false,
+    /** The group link is on. */
+    val linkOn: Boolean = false,
+    /** People asking to join plus people invited. */
+    val pending: Int = 0,
+    /** Members who are admins. */
+    val admins: Set<Long> = emptySet(),
 )
 
 /** A conversation's details: its timer and, for a group, who is in it. */
@@ -144,6 +157,8 @@ fun DetailsScreen(
     onPin: (Boolean) -> Unit = {}, onBlock: (Boolean) -> Unit = {}, onSafetyNumber: () -> Unit = {},
     onAddMember: () -> Unit = {}, onLeave: () -> Unit = {}, onArchive: (Boolean) -> Unit = {},
     onSendFile: () -> Unit = {},
+    onDescription: () -> Unit = {}, onAnnouncementsOnly: (Boolean) -> Unit = {}, onGroupLink: () -> Unit = {},
+    onPending: () -> Unit = {},
 ) {
     // Deleting and leaving ask once more in the same row, so no other line moves.
     var confirming by remember { mutableStateOf(false) }
@@ -155,6 +170,9 @@ fun DetailsScreen(
             item {
                 NavRow(stringResource(R.string.send_file), onClick = onSendFile)
                 if (state.isGroup && state.canEdit) NavRow(stringResource(R.string.group_name), state.title, onRename)
+                if (state.isGroup && (state.canEdit || state.description != null)) {
+                    NavRow(stringResource(R.string.group_description), state.description ?: stringResource(R.string.add_group_description), onDescription)
+                }
                 if (state.canEdit) NavRow(stringResource(R.string.disappearing_messages), state.timer, onTimer)
                 else ListRow(stringResource(R.string.disappearing_messages), state.timer)
                 SwitchRow(stringResource(R.string.mute), state.muted, onMute)
@@ -162,13 +180,18 @@ fun DetailsScreen(
                 SwitchRow(stringResource(R.string.archive), state.archived, onArchive)
                 SwitchRow(stringResource(R.string.block), state.blocked, onBlock)
                 if (!state.isGroup) NavRow(stringResource(R.string.safety_number), onClick = onSafetyNumber)
-                if (state.isGroup && state.canEdit) NavRow(stringResource(R.string.add_member), onClick = onAddMember)
+                if (state.isGroup && state.canAdd) NavRow(stringResource(R.string.add_member), onClick = onAddMember)
+                if (state.isGroup && (state.admin || state.linkOn)) {
+                    NavRow(stringResource(R.string.group_link), stringResource(if (state.linkOn) R.string.on else R.string.off), onGroupLink)
+                }
+                if (state.isGroup && state.pending > 0) NavRow(stringResource(R.string.requests_and_invites), state.pending.toString(), onPending)
+                if (state.isGroup && state.admin) SwitchRow(stringResource(R.string.only_admins_send_switch), state.announcementsOnly, onAnnouncementsOnly)
                 if (state.canLeave) ListRow(if (leaving) stringResource(R.string.tap_again_to_leave) else stringResource(R.string.leave_group), onClick = { if (leaving) onLeave() else leaving = true })
                 ListRow(if (confirming) stringResource(R.string.tap_again_to_delete) else stringResource(R.string.delete_conversation), onClick = { if (confirming) onDelete() else confirming = true })
             }
             items(state.members.size, key = { state.members[it].id }) { i ->
                 val member = state.members[i]
-                ListRow(member.name, onClick = { onMember(member.id) })
+                ListRow(member.name, if (member.id in state.admins) stringResource(R.string.admin) else null, onClick = { onMember(member.id) })
             }
         }
     }
@@ -176,10 +199,17 @@ fun DetailsScreen(
 
 /** One member of a group: write to them, or take them out. */
 @Composable
-fun MemberScreen(name: String, canRemove: Boolean, onBack: () -> Unit, onMessage: () -> Unit, onRemove: () -> Unit) {
+fun MemberScreen(
+    name: String, canRemove: Boolean, onBack: () -> Unit, onMessage: () -> Unit, onRemove: () -> Unit,
+    /** The member is an admin of the group. */
+    isAdmin: Boolean = false,
+    /** Set where this account, an admin, may make them one or take it away. */
+    onAdmin: ((Boolean) -> Unit)? = null,
+) {
     var confirming by remember { mutableStateOf(false) }
-    Screen(name, onBack) {
+    Screen(name, onBack, label = if (isAdmin) stringResource(R.string.admin) else null) {
         NavRow(stringResource(R.string.message), onClick = onMessage)
+        if (onAdmin != null) ListRow(stringResource(if (isAdmin) R.string.remove_admin else R.string.make_admin), onClick = { onAdmin(!isAdmin) })
         if (canRemove) ListRow(if (confirming) stringResource(R.string.tap_again_to_remove) else stringResource(R.string.remove_from_group), onClick = { if (confirming) onRemove() else confirming = true })
     }
 }
@@ -887,9 +917,11 @@ fun CallLinkLobbyScreen(
 fun SendCallLinkPickerScreen(
     threads: List<ThreadItem>,
     onBack: () -> Unit,
+    /** The screen's title; a call link's by default. */
+    title: String? = null,
     onPick: (Long) -> Unit,
 ) {
-    Screen(stringResource(R.string.send_call_link_to), onBack) {
+    Screen(title ?: stringResource(R.string.send_call_link_to), onBack) {
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
         LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {

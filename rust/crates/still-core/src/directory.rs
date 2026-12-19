@@ -44,11 +44,15 @@ use still_store::StillStore;
 use still_store::account::{AccountDao, keys};
 use still_store::call_links::CallLinkDao;
 use still_store::chats::{ChatDao, Flag, RecipientRow, ThreadRow};
+use still_store::groups::{GroupDao, GroupInfoRow, GroupSelf, PendingRow};
 use tokio::sync::Mutex;
 use zkgroup::groups::{GroupMasterKey, GroupSecretParams};
 
 use crate::sender::SendQueue;
 use crate::{CoreError, Result};
+
+mod group_admin;
+pub use group_admin::{Announce, JoinOutcome, LinkPreview};
 
 const CONTACTS_REQUESTED_AT_KEY: &str = "contacts.requested_at";
 const CONTACTS_MAX_AGE_MS: i64 = 7 * 24 * 3600 * 1000;
@@ -510,15 +514,25 @@ impl Directory {
             Err(SignalError::HttpStatus {
                 status: 403 | 404, ..
             }) => {
-                // No longer a member or group gone: pin revision to 0 so we stop asking.
-                self.store.with_conn(|conn| {
+                // No longer a member or group gone: pin revision to 0 so we stop asking. A request
+                // to join stays open: until an admin lets us in, the group is closed to us.
+                self.store.transaction(|conn| {
                     ChatDao::new(conn).set_group(
                         thread.id,
                         thread.title.as_deref(),
                         0,
                         thread.expire_timer,
                         false,
-                    )
+                    )?;
+                    let groups = GroupDao::new(conn);
+                    let current = groups.info(thread.id)?.map(|i| i.self_state);
+                    if current != Some(GroupSelf::Requested) {
+                        groups.set_self_state(thread.id, GroupSelf::Gone)?;
+                        groups.set_admins(thread.id, &[])?;
+                        groups.set_pending(thread.id, &[])?;
+                        ChatDao::new(conn).set_group_members(thread.id, &[])?;
+                    }
+                    Ok(())
                 })?;
                 return Ok(());
             }
@@ -530,6 +544,7 @@ impl Directory {
             &self.store,
             thread.id,
             &self_aci.service_id_string(),
+            self_pni.map(|p| p.service_id_string()).as_deref(),
             &state,
         )?;
         log::info!("Fetched group state ({member_count} members)");
@@ -762,8 +777,10 @@ impl Directory {
                 Ok(build_remove_members_actions(params, version, &[self_aci]))
             })
             .await?;
-        self.store
-            .with_conn(|conn| ChatDao::new(conn).set_group_members(thread_id, &[]))?;
+        self.store.transaction(|conn| {
+            ChatDao::new(conn).set_group_members(thread_id, &[])?;
+            GroupDao::new(conn).set_self_state(thread_id, GroupSelf::Gone)
+        })?;
         Ok(res)
     }
 
@@ -1283,38 +1300,108 @@ pub fn apply_storage_records(
 pub fn requeue_groups_once(store: &StillStore) -> Result<()> {
     store.transaction(|conn| {
         let acct = AccountDao::new(conn);
-        if acct.get_i64(keys::GROUPS_REQUEUED)?.is_none() {
+        // 2: Still 0.6 also keeps admins, the description, the link and invitations.
+        if acct.get_i64(keys::GROUPS_REQUEUED)?.unwrap_or(0) < 2 {
             ChatDao::new(conn).mark_all_groups_stale()?;
-            acct.put_i64(keys::GROUPS_REQUEUED, 1)?;
+            acct.put_i64(keys::GROUPS_REQUEUED, 2)?;
         }
         Ok(())
     })?;
     Ok(())
 }
 
-/// Persists a decrypted Groups v2 state atomically (members, profile keys, title, revision, timer, editability).
+/// Persists a decrypted Groups v2 state atomically: members and who of them is admin, profile
+/// keys, title, revision, timer, editability, description, the link, invitations, join requests,
+/// and where this account stands.
 pub fn apply_group_state(
     store: &StillStore,
     thread_id: i64,
     self_aci: &str,
+    self_pni: Option<&str>,
     state: &DecryptedGroupState,
 ) -> Result<()> {
     store.transaction(|conn| {
         let dao = ChatDao::new(conn);
         let mut member_ids = Vec::with_capacity(state.members.len());
+        let mut admin_ids = Vec::new();
+        let mut is_member = false;
         let mut is_admin = false;
 
         for m in &state.members {
             let aci_str = m.aci.service_id_string();
-            if aci_str == self_aci && m.is_admin {
-                is_admin = true;
+            if aci_str == self_aci {
+                is_member = true;
+                is_admin = m.is_admin;
             }
             let rid = upsert_recipient(&dao, &aci_str, None)?;
             if let Some(pk) = m.profile_key {
                 dao.set_recipient_profile_key(rid, &pk)?;
             }
             member_ids.push(rid);
+            if m.is_admin {
+                admin_ids.push(rid);
+            }
         }
+
+        let is_self = |sid: &libsignal_core::ServiceId| {
+            let s = sid.service_id_string();
+            s == self_aci || Some(s.as_str()) == self_pni
+        };
+        let mut invited_by = None;
+        let mut self_invited = false;
+        let mut pending = Vec::new();
+        for inv in &state.invited {
+            let added_by = match inv.added_by {
+                Some(aci) => Some(upsert_recipient(&dao, &aci.service_id_string(), None)?),
+                None => None,
+            };
+            if is_self(&inv.invitee) {
+                self_invited = true;
+                invited_by = added_by;
+                continue;
+            }
+            let rid = match inv.invitee {
+                libsignal_core::ServiceId::Aci(aci) => {
+                    upsert_recipient(&dao, &aci.service_id_string(), None)?
+                }
+                libsignal_core::ServiceId::Pni(pni) => upsert_pni(&dao, &pni.service_id_string())?,
+            };
+            pending.push(PendingRow {
+                recipient_id: rid,
+                name: None,
+                requesting: false,
+                added_by,
+                at: inv.timestamp as i64,
+            });
+        }
+        let mut self_requested = false;
+        for req in &state.requesting {
+            let aci_str = req.aci.service_id_string();
+            if aci_str == self_aci {
+                self_requested = true;
+                continue;
+            }
+            let rid = upsert_recipient(&dao, &aci_str, None)?;
+            if let Some(pk) = req.profile_key {
+                dao.set_recipient_profile_key(rid, &pk)?;
+            }
+            pending.push(PendingRow {
+                recipient_id: rid,
+                name: None,
+                requesting: true,
+                added_by: None,
+                at: req.timestamp as i64,
+            });
+        }
+        let self_state = if is_member {
+            GroupSelf::Member
+        } else if self_invited {
+            GroupSelf::Invited
+        } else if self_requested {
+            GroupSelf::Requested
+        } else {
+            GroupSelf::Gone
+        };
 
         dao.set_group_members(thread_id, &member_ids)?;
         dao.set_group(
@@ -1322,11 +1409,47 @@ pub fn apply_group_state(
             state.title.as_deref().filter(|s| !s.trim().is_empty()),
             state.revision as i32,
             state.expire_timer_secs as i32,
-            is_admin || state.attributes_open_to_members,
+            is_member && (is_admin || state.attributes_open_to_members),
+        )?;
+        let groups = GroupDao::new(conn);
+        groups.set_admins(thread_id, &admin_ids)?;
+        groups.set_pending(thread_id, &pending)?;
+        groups.put_info(
+            thread_id,
+            &GroupInfoRow {
+                description: state.description.clone(),
+                announcements_only: state.announcements_only,
+                link_password: (!state.invite_link_password.is_empty())
+                    .then(|| state.invite_link_password.clone()),
+                access_attributes: state.access_attributes,
+                access_members: state.access_members,
+                access_link: state.access_link,
+                self_admin: is_member && is_admin,
+                self_state,
+                invited_by,
+            },
         )?;
         Ok(())
     })?;
     Ok(())
+}
+
+/// The recipient for someone known only by their phone number identity (PNI), made if needed.
+fn upsert_pni(dao: &ChatDao<'_>, pni: &str) -> still_store::Result<i64> {
+    if let Some(existing) = dao.recipient_by_pni(pni)? {
+        return Ok(existing.id);
+    }
+    dao.insert_recipient(&RecipientRow {
+        id: 0,
+        aci: None,
+        pni: Some(pni.to_owned()),
+        e164: None,
+        name: None,
+        profile_key: None,
+        profile_name: None,
+        profile_fetched_at: 0,
+        expire_timer_version: 0,
+    })
 }
 
 pub(crate) fn upsert_recipient(
@@ -1693,5 +1816,132 @@ mod tests {
         assert!(!directory.take_storage_due(now + 1), "read once");
 
         assert!(directory.take_storage_due(now + STORAGE_CHECK_EVERY_MS));
+    }
+
+    fn group_thread(store: &StillStore) -> i64 {
+        store
+            .with_conn(|c| {
+                ChatDao::new(c).insert_thread(&ThreadRow {
+                    id: 0,
+                    recipient_id: None,
+                    group_id: Some("g".into()),
+                    group_master_key: Some(vec![9; 32]),
+                    title: None,
+                    last_message_at: 0,
+                    snippet: None,
+                    unread: 0,
+                    expire_timer: 0,
+                    group_revision: -1,
+                    can_edit: false,
+                    muted: false,
+                    pinned: false,
+                    blocked: false,
+                    archived: false,
+                })
+            })
+            .unwrap()
+    }
+
+    fn member(aci: Aci, is_admin: bool) -> still_signal::directory::DecryptedGroupMember {
+        still_signal::directory::DecryptedGroupMember {
+            aci,
+            profile_key: None,
+            is_admin,
+        }
+    }
+
+    #[test]
+    fn a_group_keeps_its_admins_description_link_and_requests() {
+        use still_signal::directory::{DecryptedInvite, DecryptedJoinRequest};
+        let (_db, store) = TempDb::open("group-admin");
+        let tid = group_thread(&store);
+        let [me, ada, grace, alan] = [7, 1, 2, 3].map(|b| Aci::from_uuid_bytes([b; 16]));
+        let state = DecryptedGroupState {
+            title: Some("Chor".into()),
+            revision: 4,
+            members: vec![member(me, false), member(ada, true)],
+            description: Some("Proben dienstags".into()),
+            announcements_only: true,
+            invite_link_password: vec![5; 16],
+            access_link: 3,
+            invited: vec![DecryptedInvite {
+                invitee: grace.into(),
+                added_by: Some(ada),
+                timestamp: 10,
+            }],
+            requesting: vec![DecryptedJoinRequest {
+                aci: alan,
+                profile_key: None,
+                timestamp: 20,
+            }],
+            ..Default::default()
+        };
+        apply_group_state(&store, tid, &me.service_id_string(), None, &state).unwrap();
+
+        store
+            .with_conn(|c| {
+                let dao = ChatDao::new(c);
+                let groups = GroupDao::new(c);
+                let info = groups.info(tid)?.unwrap();
+                assert_eq!(info.self_state, GroupSelf::Member);
+                assert!(!info.self_admin);
+                assert!(info.announcements_only);
+                assert_eq!(info.description.as_deref(), Some("Proben dienstags"));
+                assert_eq!(info.link_password, Some(vec![5; 16]));
+                let ada_id = dao.recipient_by_aci(&ada.service_id_string())?.unwrap().id;
+                assert_eq!(groups.admins(tid)?, vec![ada_id]);
+                let pending = groups.pending(tid)?;
+                assert_eq!(pending.len(), 2);
+                assert!(!pending[0].requesting, "the invitation came first");
+                assert_eq!(pending[0].added_by, Some(ada_id));
+                assert!(pending[1].requesting);
+                // Only an admin may change a group whose settings are for admins.
+                assert!(!dao.thread(tid)?.unwrap().can_edit);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn an_invitation_to_the_phone_number_is_an_invitation_for_us() {
+        use still_signal::directory::DecryptedInvite;
+        let (_db, store) = TempDb::open("group-invite");
+        let tid = group_thread(&store);
+        let (me, ada) = (Aci::from_uuid_bytes([7; 16]), Aci::from_uuid_bytes([1; 16]));
+        let my_pni = Pni::from_uuid_bytes([8; 16]);
+        let state = DecryptedGroupState {
+            revision: 2,
+            members: vec![member(ada, true)],
+            invited: vec![DecryptedInvite {
+                invitee: my_pni.into(),
+                added_by: Some(ada),
+                timestamp: 10,
+            }],
+            ..Default::default()
+        };
+        let pni = my_pni.service_id_string();
+        apply_group_state(&store, tid, &me.service_id_string(), Some(&pni), &state).unwrap();
+        let info = store
+            .with_conn(|c| GroupDao::new(c).info(tid))
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.self_state, GroupSelf::Invited);
+        assert!(info.invited_by.is_some());
+        let pending = store.with_conn(|c| GroupDao::new(c).pending(tid)).unwrap();
+        assert!(pending.is_empty(), "our own invitation is not listed");
+
+        // Once in, the invitation is gone.
+        let joined = DecryptedGroupState {
+            revision: 3,
+            members: vec![member(ada, true), member(me, false)],
+            ..Default::default()
+        };
+        apply_group_state(&store, tid, &me.service_id_string(), Some(&pni), &joined).unwrap();
+        let info = store
+            .with_conn(|c| GroupDao::new(c).info(tid))
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.self_state, GroupSelf::Member);
+        assert_eq!(info.invited_by, None);
     }
 }

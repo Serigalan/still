@@ -148,6 +148,55 @@ data class SharedContact(val name: String, val numbers: List<String>, val contac
 /** How a message request is answered; the order is the core's. */
 enum class RequestAnswer { Accept, Block, Delete }
 
+/** Where this account stands in a group. */
+enum class GroupStanding { Member, Invited, Requested, Gone }
+
+/** Who may join a group by its link. */
+enum class LinkAccess { Off, Anyone, Approval }
+
+/** A group's details beyond its name and members. */
+data class GroupInfo(
+    val description: String?,
+    val announcementsOnly: Boolean,
+    val admin: Boolean,
+    val standing: GroupStanding,
+    val invitedBy: String?,
+    val canSend: Boolean,
+    val canAdd: Boolean,
+    val link: String?,
+    val linkAccess: LinkAccess,
+    val admins: Set<Long>,
+    val requests: List<Member>,
+    val invited: List<Member>,
+)
+
+/** Why a group link cannot be used. */
+enum class LinkProblem { NotActive, Banned, Gone, Invalid, Offline }
+
+/** What a group link leads to. */
+sealed interface GroupLink {
+    data class Join(val title: String, val description: String?, val members: Int, val approval: Boolean, val requested: Boolean) : GroupLink
+    /** Already in the group. */
+    data class AlreadyIn(val threadId: Long) : GroupLink
+    data class Problem(val problem: LinkProblem) : GroupLink
+}
+
+/** How joining by link went. */
+sealed interface JoinResult {
+    data class Joined(val threadId: Long) : JoinResult
+    /** Asked; an admin has to approve. */
+    data class Requested(val threadId: Long) : JoinResult
+    data class Problem(val problem: LinkProblem) : JoinResult
+}
+
+private fun linkProblem(code: Int) = when (code) {
+    2 -> LinkProblem.NotActive
+    3 -> LinkProblem.Banned
+    4 -> LinkProblem.Gone
+    5 -> LinkProblem.Invalid
+    else -> LinkProblem.Offline
+}
+
 /** What looking someone up by number or username found. */
 sealed interface FindResult {
     /** The conversation with them. */
@@ -952,6 +1001,97 @@ class SignalClient private constructor(private val context: Context) {
 
     fun leaveGroup(threadId: Long) {
         scope.launch(Dispatchers.IO) { core().leaveGroup(threadId) }
+    }
+
+    /** A group's description, admins, link, invitations and requests; null for a person. */
+    fun groupInfo(threadId: Long): Flow<GroupInfo?> =
+        dbVersion.map {
+            core().groupInfo(threadId)?.let { g ->
+                GroupInfo(
+                    description = g.description,
+                    announcementsOnly = g.announcementsOnly,
+                    admin = g.admin,
+                    standing = GroupStanding.entries.getOrElse(g.standing) { GroupStanding.Member },
+                    invitedBy = g.invitedBy,
+                    canSend = g.canSend,
+                    canAdd = g.canAdd,
+                    link = g.link,
+                    linkAccess = LinkAccess.entries.getOrElse(g.linkAccess) { LinkAccess.Off },
+                    admins = g.admins.toSet(),
+                    requests = g.requests.map { Member(it.id, it.name) },
+                    invited = g.invited.map { Member(it.id, it.name) },
+                )
+            }
+        }
+            .distinctUntilChanged()
+            .catch { Log.w("StillClient", "Group query failed: ${it.javaClass.simpleName}") }
+            .flowOn(Dispatchers.IO)
+
+    fun setAdmin(threadId: Long, memberId: Long, admin: Boolean) {
+        scope.launch(Dispatchers.IO) { core().setMemberAdmin(threadId, memberId, admin) }
+    }
+
+    fun setGroupDescription(threadId: Long, text: String) {
+        scope.launch(Dispatchers.IO) { core().setGroupDescription(threadId, text) }
+    }
+
+    fun setAnnouncementsOnly(threadId: Long, on: Boolean) {
+        scope.launch(Dispatchers.IO) { core().setAnnouncementsOnly(threadId, on) }
+    }
+
+    /** Turns the group link on, off or to approval; [reset] makes a new one. */
+    fun setGroupLink(threadId: Long, access: LinkAccess, reset: Boolean = false) {
+        scope.launch(Dispatchers.IO) { core().setGroupLink(threadId, access.ordinal, reset) }
+    }
+
+    fun answerJoinRequest(threadId: Long, memberId: Long, approve: Boolean) {
+        scope.launch(Dispatchers.IO) { core().answerJoinRequest(threadId, memberId, approve) }
+    }
+
+    fun revokeInvite(threadId: Long, memberId: Long) {
+        scope.launch(Dispatchers.IO) { core().revokeGroupInvite(threadId, memberId) }
+    }
+
+    fun acceptInvite(threadId: Long) {
+        scope.launch(Dispatchers.IO) { core().acceptGroupInvite(threadId) }
+    }
+
+    fun declineInvite(threadId: Long) {
+        scope.launch(Dispatchers.IO) { core().declineGroupInvite(threadId) }
+    }
+
+    fun cancelJoinRequest(threadId: Long) {
+        scope.launch(Dispatchers.IO) { core().cancelJoinRequest(threadId) }
+    }
+
+    /** Reads a group again, so new requests to join show. */
+    fun refreshGroup(threadId: Long) {
+        scope.launch(Dispatchers.IO) { core().refreshGroup(threadId) }
+    }
+
+    /** What a group link leads to. */
+    suspend fun groupLink(url: String): GroupLink = withContext(Dispatchers.IO) {
+        val l = runCatching { core().groupLinkInfo(url) }.getOrNull() ?: return@withContext GroupLink.Problem(LinkProblem.Offline)
+        when (l.outcome) {
+            0 -> GroupLink.Join(l.title, l.description, l.memberCount, l.approval, l.requested)
+            1 -> GroupLink.AlreadyIn(l.threadId)
+            else -> GroupLink.Problem(linkProblem(l.outcome))
+        }
+    }
+
+    /** Joins a group by its link, or asks to. */
+    suspend fun joinGroup(url: String): JoinResult = withContext(Dispatchers.IO) {
+        val r = runCatching { core().joinGroup(url) }.getOrNull() ?: return@withContext JoinResult.Problem(LinkProblem.Offline)
+        when (r.outcome) {
+            0 -> JoinResult.Joined(r.threadId)
+            1 -> JoinResult.Requested(r.threadId)
+            else -> JoinResult.Problem(linkProblem(r.outcome))
+        }
+    }
+
+    /** This account's own entry among group members. */
+    suspend fun ownRecipient(): Long? = withContext(Dispatchers.IO) {
+        runCatching { core().ownRecipient() }.getOrNull()
     }
 
     fun setPinned(threadId: Long, pinned: Boolean) {

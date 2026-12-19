@@ -291,6 +291,31 @@ CREATE TABLE IF NOT EXISTS `message_request` (
 CREATE TABLE IF NOT EXISTS `accepted_recipient` (
     `recipientId` INTEGER PRIMARY KEY NOT NULL
 );
+CREATE TABLE IF NOT EXISTS `group_info` (
+    `threadId` INTEGER PRIMARY KEY NOT NULL,
+    `description` TEXT,
+    `announcementsOnly` INTEGER NOT NULL DEFAULT 0,
+    `linkPassword` BLOB,
+    `accessAttributes` INTEGER NOT NULL DEFAULT 0,
+    `accessMembers` INTEGER NOT NULL DEFAULT 0,
+    `accessLink` INTEGER NOT NULL DEFAULT 0,
+    `selfAdmin` INTEGER NOT NULL DEFAULT 0,
+    `selfState` INTEGER NOT NULL DEFAULT 0,
+    `invitedBy` INTEGER
+);
+CREATE TABLE IF NOT EXISTS `group_admin` (
+    `threadId` INTEGER NOT NULL,
+    `recipientId` INTEGER NOT NULL,
+    PRIMARY KEY(`threadId`, `recipientId`)
+);
+CREATE TABLE IF NOT EXISTS `group_pending` (
+    `threadId` INTEGER NOT NULL,
+    `recipientId` INTEGER NOT NULL,
+    `requesting` INTEGER NOT NULL,
+    `addedBy` INTEGER,
+    `at` INTEGER NOT NULL,
+    PRIMARY KEY(`threadId`, `recipientId`)
+);
 "#;
 
 /// All 17 application tables present in Still Room schema v12.

@@ -124,6 +124,22 @@ import com.kongeskog.still.ui.ConfirmScreen
 import com.kongeskog.still.ui.LinkConfirmScreen
 import com.kongeskog.still.ui.NewGroupScreen
 import com.kongeskog.still.ui.MemberScreen
+import com.kongeskog.still.ui.DescriptionScreen
+import com.kongeskog.still.ui.GroupBar
+import com.kongeskog.still.ui.GroupBarChoice
+import com.kongeskog.still.ui.GroupLinkScreen
+import com.kongeskog.still.ui.GroupLinkUi
+import com.kongeskog.still.ui.InviteScreen
+import com.kongeskog.still.ui.JoinGroupScreen
+import com.kongeskog.still.ui.JoinRequestScreen
+import com.kongeskog.still.ui.JoinUi
+import com.kongeskog.still.ui.LinkMode
+import com.kongeskog.still.ui.PendingMembersScreen
+import com.kongeskog.still.bridge.GroupLink
+import com.kongeskog.still.bridge.GroupStanding
+import com.kongeskog.still.bridge.JoinResult
+import com.kongeskog.still.bridge.LinkAccess
+import com.kongeskog.still.bridge.LinkProblem
 import com.kongeskog.still.ui.SafetyNumberScreen
 import com.kongeskog.still.ui.SearchScreen
 import com.kongeskog.still.ui.SearchItem
@@ -193,6 +209,10 @@ private const val PAGE = 60
 
 /** How far back a conversation reaches on opening to show the first unread message. */
 private const val MAX_UNREAD_PAGE = 1000
+/** A link that lets people join a Signal group. */
+private fun isGroupLink(url: String): Boolean =
+    url.startsWith("https://signal.group/#") || url.startsWith("sgnl://signal.group/#")
+
 private sealed interface Nav {
     data object Threads : Nav
     data class Chat(val thread: Long) : Nav
@@ -240,7 +260,15 @@ private sealed interface Nav {
     data object OpenCallLink : Nav
     data class CallLinkDetails(val roomId: String) : Nav
     data class RenameCallLink(val roomId: String) : Nav
-    data class SendCallLink(val url: String) : Nav
+    /** Sends a link into a conversation: a call link, or with [group] a group link. */
+    data class SendCallLink(val url: String, val group: Boolean = false) : Nav
+    data class Description(val thread: Long) : Nav
+    data class GroupLink(val thread: Long) : Nav
+    data class Pending(val thread: Long) : Nav
+    data class JoinRequest(val thread: Long, val member: Long, val name: String) : Nav
+    data class Invite(val thread: Long, val member: Long, val name: String) : Nav
+    /** A group someone sent a link to. */
+    data class JoinGroup(val url: String) : Nav
     data class CallLinkLobby(val url: String) : Nav
 }
 
@@ -296,6 +324,8 @@ class MainActivity : ComponentActivity() {
     private val requestedAnswerCall = mutableStateOf(false)
     /** Set when a Signal Call Link deep link (`https://signal.link/call/#key=...` or `sgnl://...`) is opened. */
     private val requestedCallLink = mutableStateOf<String?>(null)
+    /** Set when a group link (`https://signal.group/#...`) is opened. */
+    private val requestedGroupLink = mutableStateOf<String?>(null)
     private var resumed = false
     private val recorder by lazy { VoiceRecorder(this) }
     private val player = VoicePlayer()
@@ -488,6 +518,8 @@ class MainActivity : ComponentActivity() {
         val dataUri = intent?.data?.toString()
         if (dataUri != null && CallLinks.isCallLink(dataUri)) {
             requestedCallLink.value = dataUri
+        } else if (dataUri != null && isGroupLink(dataUri)) {
+            requestedGroupLink.value = dataUri
         }
     }
 
@@ -603,6 +635,15 @@ class MainActivity : ComponentActivity() {
                 requestedCallLink.value = null
             }
         }
+        val requestedGroup by requestedGroupLink
+        LaunchedEffect(requestedGroup) {
+            requestedGroup?.let { url ->
+                push(Nav.JoinGroup(url))
+                requestedGroupLink.value = null
+            }
+        }
+        // A group link opens the group in Still; any other link the browser.
+        val openLink = { url: String -> push(if (isGroupLink(url)) Nav.JoinGroup(url) else Nav.Web(url)) }
         val showingCallScreen = call.phase != CallPhase.Idle && !callMinimized
         // Only the full-screen call UI may show over the lock screen; minimized messages never may.
         LaunchedEffect(showingCallScreen) {
@@ -780,7 +821,7 @@ class MainActivity : ComponentActivity() {
                         else -> push(Nav.Message(top.thread, message))
                     }
                 },
-                onLink = { push(Nav.Web(it)) },
+                onLink = openLink,
                 onAttach = { push(Nav.Attach(top.thread)) },
                 onPollVotes = { push(Nav.PollVotes(top.thread, it)) },
                 onOpenCallLink = ::openCallLink,
@@ -950,11 +991,17 @@ class MainActivity : ComponentActivity() {
                 onSafetyNumber = { push(Nav.Safety(top.thread)) },
                 onAddMember = { push(Nav.AddMember(top.thread)) },
                 onSendFile = { pickFile(top.thread, onPicked = pop) },
+                onDescription = { push(Nav.Description(top.thread)) },
+                onGroupLink = { push(Nav.GroupLink(top.thread)) },
+                onPending = { push(Nav.Pending(top.thread)) },
             )
             is Nav.Member -> {
                 val thread by remember(top.thread) { client.thread(top.thread) }.collectAsState(null)
+                val group by remember(top.thread) { client.groupInfo(top.thread) }.collectAsState(null)
+                val self by produceState<Long?>(null) { value = client.ownRecipient() }
+                val itsMe = self == top.member
                 MemberScreen(
-                    top.name, canRemove = thread?.canEdit == true, onBack = pop,
+                    top.name, canRemove = thread?.canEdit == true && !itsMe, onBack = pop,
                     onMessage = {
                         scope.launch {
                             val chat = runCatching { client.threadWith(top.member) }.getOrNull() ?: return@launch
@@ -962,7 +1009,99 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRemove = { client.removeMember(top.thread, top.member); pop() },
+                    isAdmin = group?.admins?.contains(top.member) == true,
+                    onAdmin = if (group?.admin == true && self != null && !itsMe) {
+                        { admin -> client.setAdmin(top.thread, top.member, admin) }
+                    } else null,
                 )
+            }
+            is Nav.Description -> {
+                val thread by remember(top.thread) { client.thread(top.thread) }.collectAsState(null)
+                val group by remember(top.thread) { client.groupInfo(top.thread) }.collectAsState(null)
+                val current = thread ?: return
+                val info = group ?: return
+                DescriptionScreen(current.title, info.description.orEmpty(), canEdit = current.canEdit, onBack = pop) { text ->
+                    client.setGroupDescription(top.thread, text)
+                    pop()
+                }
+            }
+            is Nav.GroupLink -> {
+                val thread by remember(top.thread) { client.thread(top.thread) }.collectAsState(null)
+                val group by remember(top.thread) { client.groupInfo(top.thread) }.collectAsState(null)
+                val current = thread ?: return
+                val info = group ?: return
+                GroupLinkScreen(
+                    GroupLinkUi(current.title, info.link, LinkMode.entries[info.linkAccess.ordinal], info.admin),
+                    onBack = pop,
+                    onMode = { mode -> client.setGroupLink(top.thread, LinkAccess.entries[mode.ordinal]) },
+                    onShare = { url -> push(Nav.SendCallLink(url, group = true)) },
+                    onCopy = { url ->
+                        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(getString(UiR.string.group_link), url))
+                        showNotice(getString(UiR.string.copied))
+                    },
+                    onReset = { client.setGroupLink(top.thread, info.linkAccess, reset = true) },
+                )
+            }
+            is Nav.Pending -> {
+                val thread by remember(top.thread) { client.thread(top.thread) }.collectAsState(null)
+                val group by remember(top.thread) { client.groupInfo(top.thread) }.collectAsState(null)
+                val current = thread ?: return
+                val info = group ?: return
+                PendingMembersScreen(
+                    current.title,
+                    requests = info.requests.map { ContactItem(it.id, it.name, null) },
+                    invited = info.invited.map { ContactItem(it.id, it.name, null) },
+                    admin = info.admin,
+                    onBack = pop,
+                    onRequest = { push(Nav.JoinRequest(top.thread, it.id, it.name)) },
+                    onInvite = { push(Nav.Invite(top.thread, it.id, it.name)) },
+                )
+            }
+            is Nav.JoinRequest -> JoinRequestScreen(
+                top.name, onBack = pop,
+                onApprove = { client.answerJoinRequest(top.thread, top.member, approve = true); pop() },
+                onDeny = { client.answerJoinRequest(top.thread, top.member, approve = false); pop() },
+            )
+            is Nav.Invite -> InviteScreen(top.name, onBack = pop) {
+                client.revokeInvite(top.thread, top.member)
+                pop()
+            }
+            is Nav.JoinGroup -> {
+                var state by remember(top.url) { mutableStateOf<JoinUi>(JoinUi.Loading) }
+                fun problem(p: LinkProblem) = JoinUi.Problem(
+                    getString(
+                        when (p) {
+                            LinkProblem.NotActive -> UiR.string.link_not_active
+                            LinkProblem.Banned -> UiR.string.link_banned
+                            LinkProblem.Gone -> UiR.string.link_no_longer_valid
+                            LinkProblem.Invalid -> UiR.string.group_link_invalid
+                            LinkProblem.Offline -> UiR.string.link_network_error
+                        },
+                    ),
+                )
+                LaunchedEffect(top.url) {
+                    state = when (val link = client.groupLink(top.url)) {
+                        is GroupLink.Join -> JoinUi.Ready(link.title, link.description, link.members, link.approval, link.requested)
+                        is GroupLink.AlreadyIn -> {
+                            // Already in it: straight to the conversation.
+                            stack.removeAt(stack.lastIndex)
+                            push(Nav.Chat(link.threadId))
+                            return@LaunchedEffect
+                        }
+                        is GroupLink.Problem -> problem(link.problem)
+                    }
+                }
+                JoinGroupScreen(state, onBack = pop) {
+                    val ready = state as? JoinUi.Ready ?: return@JoinGroupScreen
+                    state = ready.copy(busy = true)
+                    scope.launch {
+                        when (val result = client.joinGroup(top.url)) {
+                            is JoinResult.Joined -> { stack.removeAt(stack.lastIndex); push(Nav.Chat(result.threadId)) }
+                            is JoinResult.Requested -> { stack.removeAt(stack.lastIndex); push(Nav.Chat(result.threadId)) }
+                            is JoinResult.Problem -> state = problem(result.problem)
+                        }
+                    }
+                }
             }
             is Nav.AddMember -> {
                 val contacts by remember { client.contacts() }.collectAsState(lastContacts)
@@ -1292,7 +1431,7 @@ class MainActivity : ComponentActivity() {
                 val threadItems = remember(threads) {
                     threads.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, request = it.request) }
                 }
-                SendCallLinkPickerScreen(threadItems, onBack = pop) { threadId ->
+                SendCallLinkPickerScreen(threadItems, onBack = pop, title = if (top.group) getString(UiR.string.share_link) else null) { threadId ->
                     client.enqueueText(threadId, top.url)
                     stack.clear()
                     stack.addAll(listOf(Nav.Threads, Nav.Chat(threadId)))
@@ -1475,6 +1614,7 @@ class MainActivity : ComponentActivity() {
         loadedMessages?.let { lastMessages[id] = it }
         val typing by client.typing.collectAsState()
         val groupPeeks by client.groupCallPeeks.collectAsState()
+        val group by remember(id) { client.groupInfo(id) }.collectAsState(null)
         val current = thread ?: return
         val messages = loadedMessages ?: return
         LaunchedEffect(id, current.isGroup) {
@@ -1708,6 +1848,23 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } else null,
+            groupBar = group?.let { g ->
+                when {
+                    !current.isGroup -> null
+                    g.standing == GroupStanding.Invited -> GroupBar.Invited(g.invitedBy)
+                    g.standing == GroupStanding.Requested -> GroupBar.Requested
+                    g.standing == GroupStanding.Gone -> GroupBar.Gone
+                    !g.canSend -> GroupBar.AdminsOnly
+                    else -> null
+                }
+            },
+            onGroupBar = { choice ->
+                when (choice) {
+                    GroupBarChoice.Accept -> client.acceptInvite(id)
+                    GroupBarChoice.Decline -> { client.declineInvite(id); onBack() }
+                    GroupBarChoice.CancelRequest -> client.cancelJoinRequest(id)
+                }
+            },
             onContactMessage = { messageId, index ->
                 messages.firstOrNull { it.id == messageId }?.contacts?.getOrNull(index)?.contactId?.let(onChatWith)
             },
@@ -2020,12 +2177,18 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun DetailsPage(client: SignalClient, id: Long, onBack: () -> Unit, onTimer: () -> Unit, onRename: () -> Unit, onMember: (Long, String) -> Unit, onCleared: () -> Unit,
         onSafetyNumber: () -> Unit, onAddMember: () -> Unit, onSendFile: () -> Unit,
+        onDescription: () -> Unit, onGroupLink: () -> Unit, onPending: () -> Unit,
     ) {
         val thread by remember(id) { client.thread(id) }.collectAsState(null)
+        val group by remember(id) { client.groupInfo(id) }.collectAsState(null)
         val settings by client.settings.collectAsState()
         var members by remember(id) { mutableStateOf(emptyList<ContactItem>()) }
-        LaunchedEffect(id) { members = client.groupMembers(id).map { ContactItem(it.id, it.name, null) } }
+        // Members are read again when the group changes, as after making someone admin.
+        LaunchedEffect(id, group) { members = client.groupMembers(id).map { ContactItem(it.id, it.name, null) } }
+        // Requests to join reach Still only when the group is read, so it is read on opening.
+        LaunchedEffect(id) { if (thread?.isGroup != false) client.refreshGroup(id) }
         val current = thread ?: return
+        val info = group
         DetailsScreen(
             DetailsUi(
                 title = current.title,
@@ -2034,8 +2197,15 @@ class MainActivity : ComponentActivity() {
                 timer = duration(current.expireTimer),
                 canEdit = !current.isGroup || current.canEdit,
                 muted = current.muted, pinned = current.pinned, blocked = current.blocked, archived = current.archived,
-                canLeave = current.isGroup && members.isNotEmpty(),
+                canLeave = current.isGroup && members.isNotEmpty() && info?.standing != GroupStanding.Gone,
                 members = members,
+                description = info?.description,
+                admin = info?.admin == true,
+                canAdd = info?.canAdd ?: current.canEdit,
+                announcementsOnly = info?.announcementsOnly == true,
+                linkOn = info?.link != null,
+                pending = info?.let { it.requests.size + it.invited.size } ?: 0,
+                admins = info?.admins.orEmpty(),
             ),
             onBack = onBack, onTimer = onTimer, onRename = onRename,
             onMember = { memberId -> onMember(memberId, members.firstOrNull { it.id == memberId }?.name.orEmpty()) },
@@ -2045,6 +2215,10 @@ class MainActivity : ComponentActivity() {
             onSafetyNumber = onSafetyNumber, onAddMember = onAddMember,
             onSendFile = onSendFile,
             onLeave = { client.leaveGroup(id); onBack() },
+            onDescription = onDescription,
+            onAnnouncementsOnly = { client.setAnnouncementsOnly(id, it) },
+            onGroupLink = onGroupLink,
+            onPending = onPending,
             onMute = { client.setMuted(id, it) },
             onDelete = { client.clearConversation(id); onCleared() },
         )

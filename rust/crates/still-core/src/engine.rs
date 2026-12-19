@@ -55,6 +55,10 @@ use crate::registration;
 use crate::sender::SendQueue;
 use crate::{CoreError, Result};
 
+mod group_admin;
+pub use group_admin::{GroupInfo, GroupLinkInfo, GroupStanding, JoinResult};
+pub use still_signal::groups::{JoinInfo, LinkAccess, LinkProblem};
+
 const SETTING_NOTIFICATIONS: &str = "setting.notifications";
 const SETTING_PREVIEW: &str = "setting.preview";
 const SETTING_ENTER_SENDS: &str = "setting.enter_sends";
