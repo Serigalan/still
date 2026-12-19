@@ -122,7 +122,7 @@ fun ConversationListScreen(
     onLongPress: (Long) -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
-    Screen(if (onBack != null) stringResource(R.string.archived) else "Still", onBack, actions = {
+    Screen(if (onBack != null) stringResource(R.string.archived) else stringResource(R.string.chats), onBack, actions = {
         if (onBack == null) {
             BarAction(Icons.Search, stringResource(R.string.search), onSearch)
             BarAction(Icons.Settings, stringResource(R.string.settings), onSettings)
@@ -134,16 +134,33 @@ fun ConversationListScreen(
                 // A new account's first screen: say why it is empty and where to start.
                 TextMMD(stringResource(R.string.no_conversations_yet_tap_to_write_to_som), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
             }
-            val pageList = rememberLazyListState()
-            PagedByKeys(pageList)
-            LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
-                items(threads.size, key = { threads[it].id }) { i ->
-                    val thread = threads[i]
-                    val unread = thread.unread > 0
+            // Paged like Messages: whole rows a page at a time, with its bar on the right.
+            val rows = threads.size + if (archived > 0) 1 else 0
+            PagedRows(rows, 72.dp, Modifier.fillMaxSize(), key = { threads.getOrNull(it)?.id ?: "archived" }) { i, besideBar ->
+                // Beside the page bar the row runs up to it, as in Messages.
+                val end = if (besideBar) 0.dp else 16.dp
+                if (i == threads.size) {
+                    Box(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier.fillMaxSize().clickable(onClick = onArchived).padding(start = 16.dp, end = end),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                TextMMD(stringResource(R.string.archived), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                TextMMD("$archived", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                            }
+                            Icon(Icons.Chevron, null, Modifier.size(24.dp))
+                        }
+                        Box(Modifier.align(Alignment.BottomStart)) { DottedDivider(end) }
+                    }
+                    return@PagedRows
+                }
+                val thread = threads[i]
+                val unread = thread.unread > 0
+                Box(Modifier.fillMaxSize()) {
                     Column(
                         Modifier
-                            .fillMaxWidth()
-                            .height(72.dp)
+                            .fillMaxSize()
                             .combinedClickable(
                                 onClick = { onOpen(thread.id) },
                                 onLongClick = {
@@ -151,7 +168,7 @@ fun ConversationListScreen(
                                     onLongPress(thread.id)
                                 },
                             )
-                            .padding(horizontal = 16.dp),
+                            .padding(start = 16.dp, end = end),
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -171,13 +188,14 @@ fun ConversationListScreen(
                         )
                     }
                     // Pinned conversations come first; a solid rule closes them off from the rest.
-                    if (thread.pinned && threads.getOrNull(i + 1)?.pinned != true) {
-                        HorizontalDividerMMD(Modifier.padding(horizontal = 16.dp), thickness = 3.dp)
-                    } else {
-                        DottedDivider()
+                    Box(Modifier.align(Alignment.BottomStart)) {
+                        if (thread.pinned && threads.getOrNull(i + 1)?.pinned != true) {
+                            HorizontalDividerMMD(Modifier.padding(start = 16.dp, end = end), thickness = 3.dp)
+                        } else {
+                            DottedDivider(end)
+                        }
                     }
                 }
-                if (archived > 0) item(key = "archived") { NavRow(stringResource(R.string.archived), "$archived", onArchived) }
             }
         }
         if (status != null) {

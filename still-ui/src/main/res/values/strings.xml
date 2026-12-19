@@ -36,7 +36,7 @@
     <string name="file">File</string>
     <string name="group_name">Group name</string>
     <string name="hide_keyboard">Hide keyboard</string>
-    <string name="in_signal_settings_linked_devices_link_a">In Signal: Settings &gt; Linked devices &gt; Link a new device. In Still: Settings &gt; Account &gt; Linked devices.</string>
+    <string name="in_signal_settings_linked_devices_link_a">In Signal: Settings &gt; Linked devices &gt; Link a new device. In Sotto: Settings &gt; Account &gt; Linked devices.</string>
     <string name="large_text">Large text</string>
     <string name="last_active">Last active %1$s</string>
     <string name="last_result">Last result</string>
@@ -97,8 +97,8 @@
     <string name="settings">Settings</string>
     <string name="signal_messages_on_your_kompakt">Signal messages on your Kompakt.</string>
     <string name="speaker">Speaker</string>
-    <string name="still_is_not_made_by_signal_or_mudita">Still is not made by Signal or Mudita.</string>
-    <string name="still_joins_your_signal_account_as_a_lin">Still joins your Signal account as a linked device, like Signal Desktop. Your Signal app keeps working.</string>
+    <string name="still_is_not_made_by_signal_or_mudita">Sotto is not made by Signal or Mudita.</string>
+    <string name="still_joins_your_signal_account_as_a_lin">Sotto joins your Signal account as a linked device, like Signal Desktop. Your Signal app keeps working.</string>
     <string name="stop">Stop</string>
     <string name="tap_again_to_delete">Tap again to delete</string>
     <string name="tap_again_to_leave">Tap again to leave</string>
@@ -157,13 +157,15 @@
     <string name="save_file">Save</string>
     <string name="file_saved">Saved to Download</string>
     <string name="file_not_saved">Could not save the file</string>
+    <string name="previous_page">Previous page</string>
+    <string name="next_page">Next page</string>
     <string name="page_of">Page %1$d of %2$d</string>
     <string name="page_keys_off">Off</string>
     <string name="page_keys_down_forward">Volume down: scroll down</string>
     <string name="page_keys_up_forward">Volume down: scroll up</string>
     <string name="volume_keys">Volume keys</string>
     <string name="page_keys_trouble">Scrolling doesn\'t work?</string>
-    <string name="page_keys_trouble_explain">Other apps can take the volume keys before Still does, for example to put shortcuts on them. Then a press shows the volume, and Still does not scroll.</string>
+    <string name="page_keys_trouble_explain">Other apps can take the volume keys before Sotto does, for example to put shortcuts on them. Then a press shows the volume, and Sotto does not scroll.</string>
     <string name="page_keys_catchers">These apps can take key presses:</string>
     <string name="page_keys_catchers_fix">Free the volume keys in that app, or turn off its accessibility service.</string>
     <string name="page_keys_no_catchers">No app can take key presses right now.</string>
@@ -256,7 +258,7 @@
     <string name="location_again">Search again</string>
     <string name="location_off">Location is turned off on this phone.</string>
     <string name="location_settings">Open settings</string>
-    <string name="location_denied">Still may not use your location.</string>
+    <string name="location_denied">Sotto may not use your location.</string>
     <string name="location_not_found">No location found. Try again under the open sky.</string>
     <string name="show_on_map">Show on map</string>
     <string name="not_selected">Not selected</string>
@@ -383,7 +385,7 @@
     <string name="recovery_key">Recovery key</string>
     <string name="recovery_key_explain">Your recovery key is a 64-digit code that lets you restore your backups. Keep it somewhere safe and don\'t share it. Without it, a backup can\'t be restored.</string>
     <string name="show_recovery_key">See full key</string>
-    <string name="backup_no_key">Still doesn\'t have this account\'s recovery key. Link Still to Signal again to make backups.</string>
+    <string name="backup_no_key">Sotto doesn\'t have this account\'s recovery key. Link Sotto to Signal again to make backups.</string>
     <string name="last_backup">Last backup</string>
     <string name="backup_never">None yet</string>
     <string name="create_backup">Create backup</string>

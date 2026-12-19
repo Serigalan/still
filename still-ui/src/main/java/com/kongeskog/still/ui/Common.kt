@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.buttons.ButtonMMD
 import com.mudita.mmd.components.buttons.ButtonDefaultsMMD
@@ -203,8 +204,8 @@ fun SquareButton(icon: ImageVector, description: String, onClick: () -> Unit) {
 
 /** The dotted rule between list rows in Messages, inset from both edges. */
 @Composable
-fun DottedDivider() {
-    Canvas(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp)) {
+fun DottedDivider(end: Dp = 16.dp) {
+    Canvas(Modifier.fillMaxWidth().padding(start = 16.dp, end = end).height(1.dp)) {
         drawLine(
             Color.Black, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = size.height,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 3f)),

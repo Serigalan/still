@@ -115,7 +115,7 @@ fun Modifier.pagedScroll(scroll: ScrollState): Modifier = composed {
  * is cancelled, as when scrolling. Horizontal drags, as on a slider, are left alone.
  */
 @Composable
-private fun Modifier.swipeToTurn(onPage: suspend (forward: Boolean) -> Unit): Modifier {
+internal fun Modifier.swipeToTurn(onPage: suspend (forward: Boolean) -> Unit): Modifier {
     val scope = rememberCoroutineScope()
     val current = rememberUpdatedState(onPage)
     val distance = with(LocalDensity.current) { SwipeDistance.toPx() }
