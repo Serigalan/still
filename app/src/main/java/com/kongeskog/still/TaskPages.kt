@@ -11,14 +11,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import com.kongeskog.still.bridge.TaskChat
+import com.kongeskog.still.bridge.TaskListChat
 import com.kongeskog.still.bridge.TaskEntry
 import com.kongeskog.still.bridge.TaskProblem
 import com.kongeskog.still.bridge.Tasks
-import com.kongeskog.still.ui.BubbleItem
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.kongeskog.still.ui.ConnectUi
-import com.kongeskog.still.ui.ConversationScreen
 import com.kongeskog.still.ui.TaskActionUi
+import com.kongeskog.still.ui.TaskChatActionsScreen
+import com.kongeskog.still.ui.TaskChatMenuScreen
+import com.kongeskog.still.ui.TaskChatScreen
+import com.kongeskog.still.ui.TaskComposerUi
+import com.kongeskog.still.ui.TaskDueScreen
+import com.kongeskog.still.ui.TaskRowUi
+import com.kongeskog.still.ui.TaskTimeScreen
 import com.kongeskog.still.ui.TaskListUi
 import com.kongeskog.still.ui.TaskPage
 import com.kongeskog.still.ui.TaskScreen
@@ -26,7 +34,10 @@ import com.kongeskog.still.ui.TaskSettingsScreen
 import com.kongeskog.still.ui.TasksUi
 import com.kongeskog.still.ui.ThreadItem
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Date
 import com.kongeskog.still.ui.R as UiR
 
@@ -46,83 +57,234 @@ fun taskProblemText(context: Context, problem: TaskProblem): String = context.ge
 /** "Due Fri 19 Dec, 17:00", or "Overdue since …" once that has passed. */
 fun taskDueText(context: Context, task: TaskEntry, now: Long = System.currentTimeMillis()): String? {
     val due = task.due ?: return null
-    val day = DateUtils.formatDateTime(context, due, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_ALL)
-    val text = if (task.allDay) day else "$day, " + DateFormat.getTimeFormat(context).format(Date(due))
+    val text = taskDayText(context, due, task.allDay)
     val over = (Tasks.dueAt(task) ?: due) < now
     return context.getString(if (over) UiR.string.task_overdue else UiR.string.task_due_at, text)
 }
 
-/**
- * The conversation list with the task chat in it: after the pinned chats, at the time its
- * last new task arrived, as a chat stands at the time of its last message.
- */
-fun withTaskChat(context: Context, items: List<ThreadItem>, times: List<Long>, pinned: List<Boolean>, chat: TaskChat?, shortTime: (Long) -> String): List<ThreadItem> {
-    chat ?: return items
-    val last = chat.tasks.maxByOrNull { it.seen }
-    val item = ThreadItem(
-        Tasks.THREAD_ID,
-        context.getString(UiR.string.task_chat),
-        last?.title ?: context.getString(UiR.string.task_none_open),
-        if (chat.lastNew > 0) shortTime(chat.lastNew) else "",
-        chat.unread,
-    )
-    var at = items.size
-    for (i in items.indices) {
-        if (!pinned[i] && times[i] < chat.lastNew) { at = i; break }
-    }
-    return items.toMutableList().apply { add(at, item) }
+/** "Fri, 19 Dec, 17:00", or only the day for a task due on a whole day. */
+fun taskDayText(context: Context, at: Long, allDay: Boolean): String {
+    val day = DateUtils.formatDateTime(context, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_ALL)
+    return if (allDay) day else "$day, " + DateFormat.getTimeFormat(context).format(Date(at))
 }
 
-/** The task chat: every open task a message, nothing to write. */
+/**
+ * The conversation list with the task chats in it: a pinned one after the pinned chats, the
+ * others at the time their last new task arrived, as a chat stands at the time of its last
+ * message. With [archived], the archived ones, for the list of archived chats.
+ */
+fun withTaskChats(
+    context: Context, items: List<ThreadItem>, times: List<Long>, pinned: List<Boolean>,
+    chats: List<TaskListChat>?, shortTime: (Long) -> String, archived: Boolean = false,
+): List<ThreadItem> {
+    val shown = chats.orEmpty().filter { it.archived == archived }
+    if (shown.isEmpty()) return items
+    val out = items.toMutableList()
+    val outTimes = times.toMutableList()
+    val outPinned = pinned.toMutableList()
+    for (chat in shown.sortedByDescending { it.lastNew }) {
+        // The task nearest due is what the chat says, as a chat shows its last message.
+        val snippet = chat.open.firstOrNull()?.title ?: context.getString(UiR.string.task_none_open)
+        val item = ThreadItem(chat.id, chat.name, snippet, if (chat.lastNew > 0) shortTime(chat.lastNew) else "", chat.unread, chat.pinned && !archived)
+        val at = if (item.pinned) {
+            outPinned.indexOfLast { it } + 1
+        } else {
+            out.indices.firstOrNull { !outPinned[it] && outTimes[it] < chat.lastNew } ?: out.size
+        }
+        out.add(at, item)
+        outTimes.add(at, chat.lastNew)
+        outPinned.add(at, item.pinned)
+    }
+    return out
+}
+
+/** The chat of one list, found by its thread id; leaves when the list is gone. */
 @Composable
-fun TaskChatPage(largeText: Boolean, enterSends: Boolean, onBack: () -> Unit, onTask: (Long) -> Unit, onSettings: () -> Unit) {
-    val context = LocalContext.current
-    val chat by Tasks.chat.collectAsState()
-    // Opening the chat reads it, and so does every task that arrives while it is open.
-    LaunchedEffect(Unit) { Tasks.markRead(context) }
-    LaunchedEffect(chat?.unread) { if ((chat?.unread ?: 0) > 0) Tasks.markRead(context) }
-    val tasks = chat?.tasks.orEmpty()
-    val bubbles = remember(tasks) {
-        tasks.map { t ->
-            BubbleItem(
-                id = t.id, outgoing = false, sender = null,
-                body = if (t.notes.isBlank()) t.title else t.title + "\n\n" + t.notes,
-                footer = taskDueText(context, t) ?: DateFormat.getTimeFormat(context).format(Date(t.seen)),
-            )
+private fun taskChat(id: Long, onGone: () -> Unit): TaskListChat? {
+    val chats by Tasks.chats.collectAsState()
+    val chat = chats?.firstOrNull { it.id == id }
+    if (chat == null) LaunchedEffect(Unit) { onGone() }
+    return chat
+}
+
+/** The time now, a minute at a time, for what falls due while a chat is open. */
+@Composable
+private fun minuteNow(): Long {
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            value = System.currentTimeMillis()
         }
     }
-    ConversationScreen(
-        title = context.getString(UiR.string.task_chat), label = null, messages = bubbles,
-        showSenders = false, largeText = largeText, enterSends = enterSends,
-        replyingTo = null, onCancelReply = {},
-        onBack = onBack, onDetails = onSettings, onMessage = onTask, onRetry = {}, onTyping = {},
-        conversationKey = "tasks",
-        readOnly = context.getString(UiR.string.task_read_only),
-        onSend = null,
+    return now
+}
+
+/**
+ * A list's chat: its open tasks, the nearest due first, to tick off; and in a list that
+ * allows it, a line to write a new task into, with a due date if wanted.
+ */
+@Composable
+fun TaskChatPage(id: Long, largeText: Boolean, scope: CoroutineScope, onBack: () -> Unit, onTask: (Long) -> Unit, onMenu: () -> Unit) {
+    val context = LocalContext.current
+    val chat = taskChat(id, onBack) ?: return
+    // Opening the chat reads it, and so does every task that arrives while it is open.
+    LaunchedEffect(chat.list) { Tasks.markRead(context, chat.list) }
+    LaunchedEffect(chat.unread) { if (chat.unread > 0) Tasks.markRead(context, chat.list) }
+    val now = minuteNow()
+    var ticking by remember { mutableStateOf(setOf<Long>()) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    var draft by rememberSaveable { mutableStateOf("") }
+    var due by remember { mutableStateOf<Pair<LocalDate, Int?>?>(null) }
+    var picking by remember { mutableStateOf<Pair<LocalDate, Int?>?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var timing by remember { mutableStateOf(false) }
+    picking?.let { (day, minute) ->
+        if (timing) {
+            BackHandler { timing = false }
+            TaskTimeScreen(
+                minute, onBack = { timing = false },
+                onNone = { picking = day to null; timing = false },
+                onDone = { picking = day to it; timing = false },
+            )
+        } else {
+            BackHandler { picking = null }
+            TaskDueScreen(
+                day, minute, onBack = { picking = null },
+                onChange = { d, m -> picking = d to m },
+                onApply = { due = day to minute; picking = null },
+                onTime = { timing = true },
+            )
+        }
+        return
+    }
+    val rows = chat.open.map { t ->
+        TaskRowUi(
+            t.id, t.title, t.notes,
+            label = t.due?.let { taskDayText(context, it, t.allDay) },
+            due = (Tasks.dueAt(t) ?: Long.MAX_VALUE) <= now,
+            busy = t.id in ticking,
+        )
+    }
+    val zone = ZoneId.systemDefault()
+    TaskChatScreen(
+        title = chat.name, tasks = rows, empty = context.getString(UiR.string.task_none_open), largeText = largeText,
+        onBack = onBack, onMenu = onMenu, onOpen = onTask,
+        onTick = { taskId ->
+            ticking = ticking + taskId
+            problem = null
+            // The activity's scope: leaving the chat does not stop the server being told.
+            scope.launch {
+                val failed = Tasks.complete(context, taskId)
+                ticking = ticking - taskId
+                problem = failed?.let { taskProblemText(context, it) }
+            }
+        },
+        notice = problem.takeIf { !chat.writable },
+        composer = if (chat.writable) {
+            TaskComposerUi(
+                due = due?.let { (day, minute) -> taskDayText(context, dueMillis(day, minute, zone), minute == null) },
+                busy = creating, error = problem,
+            )
+        } else null,
+        draft = draft, onDraft = { draft = it },
+        onPickDue = { picking = due ?: (LocalDate.now() to null) },
+        onClearDue = { due = null },
+        onCreate = { title ->
+            creating = true
+            problem = null
+            val chosen = due
+            scope.launch {
+                val failed = Tasks.create(context, chat.list, title, chosen?.let { (day, minute) -> dueMillis(day, minute, zone) }, chosen?.second == null)
+                creating = false
+                if (failed == null) {
+                    draft = ""
+                    due = null
+                } else {
+                    problem = taskProblemText(context, failed)
+                }
+            }
+        },
     )
 }
 
-/** One task, and ticking it off. */
+private fun dueMillis(day: LocalDate, minute: Int?, zone: ZoneId): Long =
+    if (minute == null) day.atStartOfDay(zone).toInstant().toEpochMilli()
+    else day.atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli()
+
+/** The tasks of a list ticked off in the last days, the latest first. */
+@Composable
+fun TaskDonePage(id: Long, largeText: Boolean, onBack: () -> Unit, onTask: (Long) -> Unit) {
+    val context = LocalContext.current
+    val chat = taskChat(id, onBack) ?: return
+    val rows = chat.done.map { t ->
+        TaskRowUi(t.id, t.title, t.notes, label = t.done?.let { context.getString(UiR.string.task_done_on, taskDayText(context, it, false)) }, done = true)
+    }
+    TaskChatScreen(
+        title = context.getString(UiR.string.task_done_list), label = chat.name, tasks = rows,
+        empty = context.getString(UiR.string.task_done_none), largeText = largeText,
+        onBack = onBack, onMenu = null, onOpen = onTask, onTick = null,
+    )
+}
+
+/** The menu of a list's chat. */
+@Composable
+fun TaskMenuPage(id: Long, scope: CoroutineScope, onBack: () -> Unit, onDone: () -> Unit, onSettings: () -> Unit) {
+    val context = LocalContext.current
+    val chat = taskChat(id, onBack) ?: return
+    TaskChatMenuScreen(
+        chat.name, chat.done.size, chat.writable, onBack, onDone,
+        onWritable = { on -> scope.launch { Tasks.setWritable(context, chat.list, on) } },
+        onSettings = onSettings,
+    )
+}
+
+/** A long press on a task chat in the conversation list. */
+@Composable
+fun TaskChatActionsPage(id: Long, scope: CoroutineScope, onBack: () -> Unit, onSettings: () -> Unit) {
+    val context = LocalContext.current
+    val chat = taskChat(id, onBack) ?: return
+    TaskChatActionsScreen(
+        chat.name, unread = chat.unread > 0, pinned = chat.pinned, archived = chat.archived, onBack = onBack,
+        onRead = { isUnread ->
+            scope.launch { if (isUnread) Tasks.markRead(context, chat.list) else Tasks.markUnread(context, chat.list) }
+            onBack()
+        },
+        onPin = { on -> scope.launch { Tasks.setPinned(context, chat.list, on) }; onBack() },
+        onArchive = { on -> scope.launch { Tasks.setArchived(context, chat.list, on) }; onBack() },
+        onSettings = onSettings,
+        onTurnOff = { scope.launch { Tasks.setEnabled(context, false) }; onBack() },
+    )
+}
+
+/** One task, and ticking it off while it is open. */
 @Composable
 fun TaskDetailPage(id: Long, scope: CoroutineScope, onBack: () -> Unit) {
     val context = LocalContext.current
-    val chat by Tasks.chat.collectAsState()
-    val task = chat?.tasks?.firstOrNull { it.id == id }
+    val chats by Tasks.chats.collectAsState()
+    val chat = chats?.firstOrNull { c -> c.open.any { it.id == id } || c.done.any { it.id == id } }
+    val task = chat?.let { c -> c.open.firstOrNull { it.id == id } ?: c.done.firstOrNull { it.id == id } }
     var state by remember { mutableStateOf<TaskActionUi>(TaskActionUi.Idle) }
-    if (task == null) {
-        // Done, here or elsewhere: nothing left to show.
+    // Ticked off here: back to the chat. Gone altogether: nothing left to show.
+    var ticked by remember { mutableStateOf(false) }
+    if (task == null || (ticked && task.done != null)) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    val listName = Tasks.config(context).lists.firstOrNull { it.href == task.list }?.name
-    TaskScreen(task.title, taskDueText(context, task), listName, task.notes, state, onBack) {
-        state = TaskActionUi.Busy
-        // The activity's scope: leaving the page does not stop the server being told.
-        scope.launch {
-            val problem = Tasks.complete(context, id)
-            state = if (problem == null) TaskActionUi.Idle else TaskActionUi.Failed(taskProblemText(context, problem))
-        }
-    }
+    val due = if (task.done != null) task.done?.let { context.getString(UiR.string.task_done_on, taskDayText(context, it, false)) } else taskDueText(context, task)
+    TaskScreen(
+        task.title, due, chat.name, task.notes, state, onBack,
+        onDone = if (task.done != null) null else {
+            {
+                state = TaskActionUi.Busy
+                // The activity's scope: leaving the page does not stop the server being told.
+                scope.launch {
+                    val problem = Tasks.complete(context, id)
+                    state = if (problem == null) TaskActionUi.Idle else TaskActionUi.Failed(taskProblemText(context, problem))
+                    if (problem == null) ticked = true
+                }
+            }
+        },
+    )
 }
 
 /** The task list settings, with sync and sign-in running in [scope] so they outlive the page. */
@@ -163,7 +325,7 @@ fun TaskSettingsPages(page: TaskPage, scope: CoroutineScope, onBack: () -> Unit,
             }
         },
         onSignOut = { scope.launch { Tasks.signOut(context); onBack() } },
-        onChoose = { list, on -> Tasks.choose(context, list, on) },
+        onChoose = { list, on -> scope.launch { Tasks.choose(context, list, on) } },
         onEvery = { Tasks.setEvery(context, it); onBack() },
         onAt = { Tasks.setAt(context, it) },
         onNotifyDue = { Tasks.setNotifyDue(context, it) },

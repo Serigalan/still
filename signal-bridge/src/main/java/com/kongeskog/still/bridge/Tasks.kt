@@ -20,7 +20,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** A task shown in the task chat. [id] is local and stays the same while the task is open. */
+/** A task in a list's chat. [id] is local and stays the same while the task is kept. */
 data class TaskEntry(
     val id: Long,
     val list: String,
@@ -31,9 +31,11 @@ data class TaskEntry(
     val notes: String,
     val due: Long?,
     val allDay: Boolean,
-    /** When this phone first saw the task: its place in the chat, like a message's time. */
+    /** When this phone first saw the task, like a message's time. */
     val seen: Long,
     val ics: String,
+    /** When it was ticked off; null while it is open. */
+    val done: Long? = null,
 ) {
     fun remote() = RemoteTask(href, etag, uid, title, notes, due, allDay, false, ics)
 }
@@ -45,8 +47,10 @@ data class TaskConfig(
     val user: String?,
     /** All lists the account has, as last found. */
     val lists: List<RemoteList>,
-    /** The lists whose tasks are shown. */
+    /** The lists whose tasks are shown, each in a chat of its own. */
     val chosen: Set<String>,
+    /** The lists in which new tasks can be written; the others can only be ticked off. */
+    val writable: Set<String>,
     /** Hours between syncs: one of [Tasks.INTERVALS]. */
     val everyHours: Int,
     /** The first sync of the day, in minutes after midnight. */
@@ -58,21 +62,36 @@ data class TaskConfig(
     val configured: Boolean get() = server != null && user != null && chosen.isNotEmpty()
 }
 
-/** What the task chat shows. */
-data class TaskChat(val tasks: List<TaskEntry>, val unread: Int, val lastNew: Long)
+/** One list's chat: its open tasks, nearest due first, and those ticked off, latest first. */
+data class TaskListChat(
+    /** Its thread id in the conversation list: see [Tasks.isChat]. */
+    val id: Long,
+    val list: String,
+    val name: String,
+    val open: List<TaskEntry>,
+    val done: List<TaskEntry>,
+    val unread: Int,
+    val lastNew: Long,
+    val writable: Boolean,
+    val pinned: Boolean,
+    val archived: Boolean,
+)
 
 /**
- * The task chat: open tasks from CalDAV lists, shown like messages. Off until turned on in the
- * settings. Syncs at the times the user chose, through the connection service, and notifies
- * of new tasks as of new messages, and of tasks that fall due. The password and the tasks are
- * kept encrypted with a key held by the Android Keystore.
+ * The task chats: a chat for each chosen CalDAV list, its open tasks shown like messages. Off
+ * until turned on in the settings. Syncs at the times the user chose, through the connection
+ * service, and notifies of new tasks as of new messages, and of tasks that fall due. The
+ * password and the tasks are kept encrypted with a key held by the Android Keystore.
  */
 object Tasks {
-    /** The thread id of the task chat in the conversation list; Signal's are positive. */
-    const val THREAD_ID = -2L
+    /** Task chats have thread ids from here down; Signal's are positive. */
+    private const val FIRST_CHAT = -100L
     val INTERVALS = listOf(1, 2, 3, 4, 6, 8, 12, 24)
     /** A failed sync is tried again after this long, not only at the next time chosen. */
     private const val RETRY_MS = 15 * 60 * 1000L
+    /** Ticked-off tasks are kept to look back on for this long, and no more than [DONE_KEPT] a list. */
+    private const val DONE_MS = 30 * 24 * 3_600_000L
+    private const val DONE_KEPT = 100
     private const val PREFS = "tasks"
     private const val STATE_FILE = "tasks.bin"
     private const val KEY_FILE = "tasks.key"
@@ -84,16 +103,21 @@ object Tasks {
 
     /** How the server is reached. Tests point it at a local server. */
     var http: OkHttpClient = CalDav.defaultClient
-    private val _chat = MutableStateFlow<TaskChat?>(null)
-    /** The chat's tasks once read; null while turned off. */
-    val chat: StateFlow<TaskChat?> = _chat.asStateFlow()
+    private val _chats = MutableStateFlow<List<TaskListChat>?>(null)
+    /** The chats once read; null while the task list is off. */
+    val chats: StateFlow<List<TaskListChat>?> = _chats.asStateFlow()
     private val _changed = MutableStateFlow(0)
     /** Counts every change of the settings, for screens that show them. */
     val changed: StateFlow<Int> = _changed.asStateFlow()
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
 
+    /** True for the thread id of a task chat. */
+    fun isChat(id: Long) = id <= FIRST_CHAT
+
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun set(context: Context, name: String) = prefs(context).getStringSet(name, emptySet())!!.toSet()
 
     fun config(context: Context): TaskConfig {
         val p = prefs(context)
@@ -106,7 +130,8 @@ object Tasks {
             server = p.getString("server", null),
             user = p.getString("user", null),
             lists = lists,
-            chosen = p.getStringSet("chosen", emptySet())!!.toSet(),
+            chosen = set(context, "chosen"),
+            writable = set(context, "writable"),
             everyHours = p.getInt("every", 24),
             atMinute = p.getInt("at", 18 * 60),
             notifyDue = p.getBoolean("notify_due", true),
@@ -120,9 +145,27 @@ object Tasks {
         _changed.value++
     }
 
+    /** The thread ids of the lists, given out once and kept, so that a list's chat keeps its place. */
+    private fun chatIds(context: Context): Map<String, Long> = runCatching {
+        val o = JSONObject(prefs(context).getString("chat_ids", "{}")!!)
+        o.keys().asSequence().associateWith { o.getLong(it) }
+    }.getOrDefault(emptyMap())
+
+    private fun chatId(context: Context, list: String): Long {
+        val ids = chatIds(context)
+        ids[list]?.let { return it }
+        val id = (ids.values.minOrNull() ?: (FIRST_CHAT + 1)) - 1
+        val o = JSONObject(ids as Map<*, *>).put(list, id)
+        prefs(context).edit().putString("chat_ids", o.toString()).apply()
+        return id
+    }
+
+    /** The list whose chat has thread id [id]. */
+    fun listOf(context: Context, id: Long): String? = chatIds(context).entries.firstOrNull { it.value == id }?.key
+
     suspend fun setEnabled(context: Context, on: Boolean) {
         edit(context) { putBoolean("enabled", on) }
-        if (on) load(context) else _chat.value = null
+        if (on) load(context) else { _chats.value = null; Notifier.cancelTasks(context, null) }
     }
 
     fun setNotifyDue(context: Context, on: Boolean) = edit(context) { putBoolean("notify_due", on) }
@@ -130,6 +173,23 @@ object Tasks {
     fun setEvery(context: Context, hours: Int) = edit(context) { putInt("every", hours.takeIf { it in INTERVALS } ?: 24) }
 
     fun setAt(context: Context, minute: Int) = edit(context) { putInt("at", Math.floorMod(minute, 24 * 60)) }
+
+    private suspend fun toggle(context: Context, name: String, list: String, on: Boolean) {
+        val now = set(context, name).toMutableSet()
+        if (on) now += list else now -= list
+        edit(context) { putStringSet(name, now) }
+        load(context)
+    }
+
+    /** Whether new tasks can be written in [list]'s chat. */
+    suspend fun setWritable(context: Context, list: String, on: Boolean) = toggle(context, "writable", list, on)
+
+    suspend fun setPinned(context: Context, list: String, on: Boolean) = toggle(context, "pinned", list, on)
+
+    suspend fun setArchived(context: Context, list: String, on: Boolean) = toggle(context, "archived", list, on)
+
+    /** Marks [list]'s chat unread, as a conversation can be, until it is opened again. */
+    suspend fun markUnread(context: Context, list: String) = toggle(context, "marked", list, true)
 
     /**
      * Signs in to [server] and finds its task lists. On success the account is kept, its lists
@@ -147,7 +207,6 @@ object Tasks {
         lock.withLock {
             val state = read(context).apply { put("password", password); put("tasks", JSONArray()) }
             write(context, state)
-            _chat.value = TaskChat(emptyList(), 0, 0)
         }
         edit(context) {
             putString("server", server.trim())
@@ -157,42 +216,44 @@ object Tasks {
             putLong("last_sync", 0)
             remove("problem")
         }
+        load(context)
         return null
     }
 
-    fun choose(context: Context, href: String, on: Boolean) {
+    suspend fun choose(context: Context, href: String, on: Boolean) {
         val chosen = config(context).chosen.toMutableSet()
         if (on) chosen += href else chosen -= href
         edit(context) { putStringSet("chosen", chosen); putLong("last_sync", 0) }
+        load(context)
     }
 
     /** Forgets the account, its password and its tasks. */
     suspend fun signOut(context: Context) {
-        lock.withLock {
-            File(context.noBackupFilesDir, STATE_FILE).delete()
-            _chat.value = if (config(context).enabled) TaskChat(emptyList(), 0, 0) else null
-        }
+        lock.withLock { File(context.noBackupFilesDir, STATE_FILE).delete() }
         edit(context) {
-            remove("server"); remove("user"); remove("lists"); remove("chosen"); remove("last_sync"); remove("problem")
+            listOf("server", "user", "lists", "chosen", "last_sync", "problem", "writable", "pinned", "archived", "marked").forEach { remove(it) }
         }
-        Notifier.cancelTasks(context)
+        load(context)
+        Notifier.cancelTasks(context, null)
     }
 
-    /** Reads the stored tasks into [chat]; nothing happens while the task chat is off. */
+    /** Reads the stored tasks into [chats]; nothing happens while the task list is off. */
     suspend fun load(context: Context) {
-        if (!config(context).enabled) { _chat.value = null; return }
+        if (!config(context).enabled) { _chats.value = null; return }
         lock.withLock { publish(context, read(context)) }
     }
 
-    /** The chat was opened: its tasks count as read, and their notification goes. */
-    suspend fun markRead(context: Context) {
+    /** [list]'s chat was opened: its tasks count as read, and its notification goes. */
+    suspend fun markRead(context: Context, list: String) {
         lock.withLock {
             val state = read(context)
-            state.put("read_at", System.currentTimeMillis())
+            val readAt = state.optJSONObject("read_at") ?: JSONObject()
+            readAt.put(list, System.currentTimeMillis())
+            state.put("read_at", readAt)
             write(context, state)
-            publish(context, state)
         }
-        Notifier.cancelTasks(context)
+        if (list in set(context, "marked")) toggle(context, "marked", list, false) else load(context)
+        Notifier.cancelTasks(context, chatIds(context)[list])
     }
 
     /** True when a sync is due at [now] by the times chosen, or a failed one may be tried again. */
@@ -221,8 +282,9 @@ object Tasks {
     }
 
     /**
-     * Fetches the chosen lists and updates the chat. New tasks are announced like new messages,
-     * except on the first sync after the account or its lists changed: those count as read.
+     * Fetches the chosen lists and updates their chats. New tasks are announced like new
+     * messages, except on the first sync after the account or its lists changed: those count
+     * as read.
      */
     suspend fun sync(context: Context): TaskProblem? {
         val c = config(context)
@@ -244,10 +306,15 @@ object Tasks {
                 }
                 // The first sync after a change of account or lists brings what was there already.
                 val first = c.lastSync == 0L
-                val fresh = merge(state, fetched.filter { !it.second.closed && it.second.uid.isNotEmpty() }, first)
+                val fresh = merge(state, fetched.filter { it.second.uid.isNotEmpty() }, c.chosen, first)
                 write(context, state)
                 publish(context, state)
-                if (fresh.isNotEmpty() && !first) Notifier.newTasks(context, fresh.map { it.title })
+                if (!first) {
+                    val names = c.lists.associate { it.href to it.name }
+                    fresh.groupBy { it.list }.forEach { (list, tasks) ->
+                        Notifier.newTasks(context, chatId(context, list), names[list] ?: context.getString(R.string.tasks), tasks.map { it.title })
+                    }
+                }
                 null
             }
             val now = System.currentTimeMillis()
@@ -261,12 +328,12 @@ object Tasks {
         }
     }
 
-    /** Marks a task done on the server, and takes it out of the chat. */
+    /** Marks a task done on the server; it moves to the ticked-off tasks of its list. */
     suspend fun complete(context: Context, id: Long): TaskProblem? {
         val c = config(context)
         return lock.withLock {
             val state = read(context)
-            val task = entries(state).firstOrNull { it.id == id } ?: return@withLock null
+            val task = entries(state).firstOrNull { it.id == id && it.done == null } ?: return@withLock null
             val password = state.optString("password", "")
             val dav = CalDav(c.user ?: return@withLock TaskProblem.Login, password, http)
             val server = c.server ?: return@withLock TaskProblem.Address
@@ -285,9 +352,42 @@ object Tasks {
                 Log.w("SottoTasks", "Completing failed: ${t.javaClass.simpleName}")
                 return@withLock TaskProblem.Server
             }
-            val left = JSONArray()
-            entries(state).filter { it.id != id }.forEach { left.put(json(it)) }
-            state.put("tasks", left)
+            val now = System.currentTimeMillis()
+            state.put("tasks", JSONArray().apply { entries(state).forEach { put(json(if (it.id == id) it.copy(done = now) else it)) } })
+            write(context, state)
+            publish(context, state)
+            null
+        }
+    }
+
+    /**
+     * Writes a new task into [list], due at [due] (a whole day if [allDay]), and shows it in the
+     * list's chat at once. Only in a list that allows it.
+     */
+    suspend fun create(context: Context, list: String, title: String, due: Long?, allDay: Boolean): TaskProblem? {
+        val c = config(context)
+        if (list !in c.writable || list !in c.chosen) return null
+        return lock.withLock {
+            val state = read(context)
+            val password = state.optString("password", "")
+            val dav = CalDav(c.user ?: return@withLock TaskProblem.Login, password, http)
+            val server = c.server ?: return@withLock TaskProblem.Address
+            val made = try {
+                dav.create(server, list, title, due, allDay)
+            } catch (e: TaskException) {
+                return@withLock e.problem
+            } catch (t: Throwable) {
+                Log.w("SottoTasks", "Creating failed: ${t.javaClass.simpleName}")
+                return@withLock TaskProblem.Server
+            }
+            val now = System.currentTimeMillis()
+            val id = state.optLong("next_id", 1)
+            state.put("next_id", id + 1)
+            val entry = TaskEntry(id, list, made.href, made.etag, made.uid, made.title, "", made.due, made.allDay, now, made.ics)
+            state.put("tasks", (state.optJSONArray("tasks") ?: JSONArray()).put(json(entry)))
+            // Written here, so read here; and the chat moves up, as after sending a message.
+            (state.optJSONObject("read_at") ?: JSONObject()).let { state.put("read_at", it.put(list, now)) }
+            (state.optJSONObject("last_new") ?: JSONObject()).let { state.put("last_new", it.put(list, now)) }
             write(context, state)
             publish(context, state)
             null
@@ -301,18 +401,19 @@ object Tasks {
         lock.withLock {
             val state = read(context)
             val told = state.optJSONObject("told") ?: JSONObject()
+            val open = entries(state).filter { it.done == null }
             var changed = false
-            for (task in entries(state)) {
+            for (task in open) {
                 val due = dueAt(task) ?: continue
                 val key = "${task.uid}@$due"
                 if (due > now || told.has(key)) continue
                 told.put(key, now)
                 changed = true
                 // Only what fell due in the last day: an old overdue task is not news.
-                if (c.notifyDue && now - due < 24 * 3_600_000L) Notifier.taskDue(context, task.id, task.title)
+                if (c.notifyDue && now - due < 24 * 3_600_000L) Notifier.taskDue(context, chatId(context, task.list), task.id, task.title)
             }
             // Forget what no task needs any more.
-            val keys = entries(state).mapNotNull { t -> dueAt(t)?.let { "${t.uid}@$it" } }.toSet()
+            val keys = open.mapNotNull { t -> dueAt(t)?.let { "${t.uid}@$it" } }.toSet()
             told.keys().asSequence().toList().filter { it !in keys }.forEach { told.remove(it); changed = true }
             if (changed) { state.put("told", told); write(context, state) }
         }
@@ -326,33 +427,71 @@ object Tasks {
         return ZonedDateTime.of(day, LocalTime.of(9, 0), zone).toInstant().toEpochMilli()
     }
 
-    /** Folds fetched open tasks into [state]; returns those not seen before. */
-    private fun merge(state: JSONObject, fetched: List<Pair<String, RemoteTask>>, first: Boolean): List<TaskEntry> {
+    /**
+     * Folds the fetched tasks of the [chosen] lists into [state]: the open ones, and those done
+     * in the last [DONE_MS]. Returns the open tasks not seen before.
+     */
+    private fun merge(state: JSONObject, fetched: List<Pair<String, RemoteTask>>, chosen: Set<String>, first: Boolean): List<TaskEntry> {
         val old = entries(state).associateBy { it.list + "\n" + it.uid }
         var nextId = state.optLong("next_id", 1)
         val now = System.currentTimeMillis()
         val fresh = ArrayList<TaskEntry>()
-        val merged = fetched.map { (list, t) ->
+        val merged = fetched.mapNotNull { (list, t) ->
             val before = old[list + "\n" + t.uid]
+            // Done without the server saying when: when it was ticked off here, or else when that
+            // was noticed. Done before it was ever seen here, it is of no interest.
+            val done = when {
+                !t.closed -> null
+                t.completed != null -> t.completed
+                before != null -> before.done ?: now
+                else -> return@mapNotNull null
+            }
+            if (done != null && now - done > DONE_MS) return@mapNotNull null
             val entry = TaskEntry(
                 id = before?.id ?: nextId++, list = list, href = t.href, etag = t.etag, uid = t.uid,
-                title = t.title, notes = t.notes, due = t.due, allDay = t.allDay, seen = before?.seen ?: now, ics = t.ics,
+                title = t.title, notes = t.notes, due = t.due, allDay = t.allDay, seen = before?.seen ?: now, ics = t.ics, done = done,
             )
-            if (before == null) fresh += entry
+            if (before == null && done == null) fresh += entry
             entry
+        }.groupBy { it.list }.values.flatMap { tasks ->
+            tasks.filter { it.done == null } + tasks.filter { it.done != null }.sortedByDescending { it.done }.take(DONE_KEPT)
         }
         state.put("next_id", nextId)
         state.put("tasks", JSONArray().apply { merged.forEach { put(json(it)) } })
-        if (fresh.isNotEmpty()) state.put("last_new", now)
-        if (first) state.put("read_at", now)
+        val lastNew = state.optJSONObject("last_new") ?: JSONObject()
+        val readAt = state.optJSONObject("read_at") ?: JSONObject()
+        fresh.groupBy { it.list }.keys.forEach { lastNew.put(it, now) }
+        if (first) chosen.forEach { readAt.put(it, now) }
+        state.put("last_new", lastNew)
+        state.put("read_at", readAt)
         return fresh
     }
 
+    /** Open tasks, the nearest due first; those without a date after them, as they came. */
+    private val nearestFirst = compareBy<TaskEntry>({ dueAt(it) == null }, { dueAt(it) ?: 0L }, { it.seen }, { it.id })
+
     private fun publish(context: Context, state: JSONObject) {
-        if (!config(context).enabled) { _chat.value = null; return }
-        val tasks = entries(state).sortedWith(compareBy({ it.seen }, { it.id }))
-        val readAt = state.optLong("read_at", 0)
-        _chat.value = TaskChat(tasks, tasks.count { it.seen > readAt }, state.optLong("last_new", 0))
+        val c = config(context)
+        if (!c.enabled) { _chats.value = null; return }
+        val readAt = state.optJSONObject("read_at") ?: JSONObject()
+        val lastNew = state.optJSONObject("last_new") ?: JSONObject()
+        val pinned = set(context, "pinned")
+        val archived = set(context, "archived")
+        val marked = set(context, "marked")
+        val byList = entries(state).groupBy { it.list }
+        _chats.value = c.lists.filter { it.href in c.chosen }.map { list ->
+            val tasks = byList[list.href].orEmpty()
+            val open = tasks.filter { it.done == null }.sortedWith(nearestFirst)
+            val read = readAt.optLong(list.href, 0)
+            val unread = open.count { it.seen > read }
+            TaskListChat(
+                id = chatId(context, list.href), list = list.href, name = list.name,
+                open = open, done = tasks.filter { it.done != null }.sortedByDescending { it.done },
+                unread = if (list.href in marked) maxOf(unread, 1) else unread,
+                lastNew = lastNew.optLong(list.href, 0),
+                writable = list.href in c.writable, pinned = list.href in pinned, archived = list.href in archived,
+            )
+        }
     }
 
     private fun entries(state: JSONObject): List<TaskEntry> {
@@ -364,6 +503,7 @@ object Tasks {
                     o.getLong("id"), o.getString("list"), o.getString("href"), o.optString("etag").ifEmpty { null },
                     o.getString("uid"), o.getString("title"), o.optString("notes"),
                     if (o.has("due")) o.getLong("due") else null, o.optBoolean("all_day"), o.getLong("seen"), o.getString("ics"),
+                    if (o.has("done")) o.getLong("done") else null,
                 )
             }.getOrNull()
         }
@@ -373,6 +513,7 @@ object Tasks {
         put("id", t.id); put("list", t.list); put("href", t.href); t.etag?.let { put("etag", it) }
         put("uid", t.uid); put("title", t.title); put("notes", t.notes)
         t.due?.let { put("due", it) }; put("all_day", t.allDay); put("seen", t.seen); put("ics", t.ics)
+        t.done?.let { put("done", it) }
     }
 
     // The state file: AES-256-GCM under a key that the Keystore wraps, as for the database.

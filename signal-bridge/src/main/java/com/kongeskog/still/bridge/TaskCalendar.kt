@@ -36,6 +36,8 @@ data class RemoteTask(
     val closed: Boolean,
     /** The calendar object as the server sent it. */
     val ics: String,
+    /** When it was done, if it is and the server says when. */
+    val completed: Long? = null,
 )
 
 /** A list of tasks on the server. [href] is an absolute path. */
@@ -140,6 +142,7 @@ object ICal {
                         title = f["SUMMARY"]?.let { unescape(it.value).trim() }.orEmpty(),
                         notes = f["DESCRIPTION"]?.let { unescape(it.value).trim() }.orEmpty(),
                         due = due?.first, allDay = due?.second == true, closed = closed, ics = ics,
+                        completed = if (closed) f["COMPLETED"]?.let { time(it, zone)?.first } else null,
                     )
                 }
                 line.name == "END" && fields != null -> depth--
@@ -201,6 +204,32 @@ object ICal {
             block += raw
         }
         return out.joinToString("\r\n", postfix = "\r\n") { fold(it) }
+    }
+
+    fun escape(text: String): String = text
+        .replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+        .replace("\r\n", "\\n").replace("\n", "\\n")
+
+    /**
+     * A calendar object holding one new open task: [title], due at [due] or, for [allDay], on
+     * that day. Floating local times are avoided: a time is written in UTC.
+     */
+    fun create(uid: String, title: String, due: Long?, allDay: Boolean, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
+        val time = stamp.format(now)
+        val lines = arrayListOf(
+            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Sotto//Tasks//EN",
+            "BEGIN:VTODO", "UID:$uid", "DTSTAMP:$time", "CREATED:$time", "LAST-MODIFIED:$time",
+            "SUMMARY:" + escape(title), "STATUS:NEEDS-ACTION",
+        )
+        if (due != null) {
+            lines += if (allDay) {
+                "DUE;VALUE=DATE:" + DateTimeFormatter.BASIC_ISO_DATE.format(Instant.ofEpochMilli(due).atZone(zone).toLocalDate())
+            } else {
+                "DUE:" + stamp.format(Instant.ofEpochMilli(due))
+            }
+        }
+        lines += listOf("END:VTODO", "END:VCALENDAR")
+        return lines.joinToString("\r\n", postfix = "\r\n") { fold(it) }
     }
 
     /** Splits a line into pieces of at most 75 bytes, never inside a character. */
@@ -285,6 +314,23 @@ class CalDav(private val user: String, private val password: String, private val
             response.header("ETag")
         }
     }
+
+    /** Puts a new open task into [list] and returns it as the server now has it. */
+    suspend fun create(server: String, list: String, title: String, due: Long?, allDay: Boolean, now: Instant = Instant.now()): RemoteTask =
+        withContext(Dispatchers.IO) {
+            val uid = java.util.UUID.randomUUID().toString()
+            val folder = url(server).resolve(if (list.endsWith("/")) list else "$list/") ?: throw TaskException(TaskProblem.Address)
+            val target = folder.resolve("$uid.ics") ?: throw TaskException(TaskProblem.Address)
+            val text = ICal.create(uid, title, due, allDay, now)
+            // Never over another task: the name is new, and the server is told it must be.
+            val request = Request.Builder().url(target).put(text.toRequestBody(calendar)).header("If-None-Match", "*")
+            val etag = send(request) { response ->
+                if (response.code == 412) throw TaskException(TaskProblem.Changed)
+                check(response)
+                response.header("ETag")
+            }
+            RemoteTask(target.encodedPath, etag, uid, title, "", due, allDay, false, text)
+        }
 
     private fun url(address: String): HttpUrl {
         val trimmed = address.trim()

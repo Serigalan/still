@@ -33,6 +33,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -47,8 +49,8 @@ private val PageBarWidth = 40.dp
 
 /**
  * A list shown a page at a time, like the conversation list in Messages: every page holds as
- * many whole rows of [rowHeight] as fit, the last page only what is left, and nothing is shown
- * twice. A swipe, the volume keys or the arrows of the bar on the right turn the page; a long
+ * many whole rows of at least [rowHeight] as fit, stretched so that they fill the page exactly,
+ * the last page only what is left, and nothing is shown twice. A swipe, the volume keys or the arrows of the bar on the right turn the page; a long
  * press on an arrow goes to the first or last page, and a tap on the track to the page there.
  * The bar is only there when there is more than one page.
  */
@@ -62,7 +64,13 @@ fun PagedRows(
     row: @Composable (index: Int, besideBar: Boolean) -> Unit,
 ) {
     BoxWithConstraints(modifier) {
-        val perPage = (maxHeight / rowHeight).toInt().coerceAtLeast(1)
+        val density = LocalDensity.current
+        // Worked out in pixels, so that a page is exactly as high as the list and turning it
+        // moves the rows by just that much, with no strip left over below the last.
+        val heightPx = if (constraints.hasBoundedHeight) constraints.maxHeight else with(density) { (rowHeight * 6).roundToPx() }
+        val perPage = (heightPx / with(density) { rowHeight.toPx() }).toInt().coerceAtLeast(1)
+        val rowPx = heightPx / perPage
+        val lastRowPx = heightPx - rowPx * (perPage - 1)
         val pages = ((count + perPage - 1) / perPage).coerceAtLeast(1)
         var chosen by rememberSaveable { mutableIntStateOf(0) }
         val page = chosen.coerceIn(0, pages - 1)
@@ -75,18 +83,25 @@ fun PagedRows(
             LazyColumn(
                 Modifier
                     .weight(1f)
-                    .height(rowHeight * perPage)
+                    .heightPx(heightPx)
                     .swipeToTurn { forward -> go.value(page + if (forward) 1 else -1) },
                 state = list,
             ) {
                 // Empty rows fill the last page, so it starts with its own first row.
                 items(pages * perPage, key = { if (it < count) key(it) else "blank-$it" }) { i ->
-                    Box(Modifier.fillMaxWidth().height(rowHeight)) { if (i < count) row(i, bar) }
+                    val px = if (i % perPage == perPage - 1) lastRowPx else rowPx
+                    Box(Modifier.fillMaxWidth().heightPx(px)) { if (i < count) row(i, bar) }
                 }
             }
             if (bar) PageBar(page, pages, go.value)
         }
     }
+}
+
+/** Exactly [px] pixels high. */
+private fun Modifier.heightPx(px: Int): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.copy(minHeight = px, maxHeight = px))
+    layout(placeable.width, px) { placeable.place(0, 0) }
 }
 
 /** The bar of Messages' paged lists: an arrow up, the track with the current page, an arrow down. */

@@ -58,9 +58,13 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
 - Backups to a folder on the phone, by hand, daily or weekly, in the format of Signal's
   on-device backups; restore them with your recovery key, also when setting Sotto up
 - Link and remove secondary devices (such as Signal Desktop) when Sotto is your main device
-- Optional task chat (off by default, under Settings > Advanced): the open tasks of CalDAV
-  lists shown as a chat of their own, synced at times you choose; a new task arrives like a
-  new message, a press and hold ticks one off, and you can be notified when a task falls due
+- Optional task chats (off by default, under Settings > Advanced): each chosen CalDAV list
+  becomes a chat of its own, synced at times you choose. Open tasks are listed nearest due
+  first, with their date above and a box to tick them off; due tasks are bold. A new task
+  arrives like a new message, and in lists you allow it, new tasks can be written from the
+  chat, with a due date if wanted. Tasks ticked off in the last 30 days stay viewable from the
+  chat's menu. Task chats can be pinned, archived and marked unread like any other, and you
+  can be notified when a task falls due
 
 It looks and behaves like Mudita's own Messages app: white screen, no animation, plain rows.
 
@@ -163,9 +167,9 @@ Calls use Signal's [RingRTC](https://github.com/signalapp/ringrtc).
 
 ## Privacy
 
-Sotto talks only to Signal's servers, and to a CalDAV server only if you turn on the task chat
+Sotto talks only to Signal's servers, and to a CalDAV server only if you turn on the task chats
 and set one up. It has no analytics, no crash reporting and no accounts of its own. The task
-chat's password and tasks are kept encrypted with a key wrapped by the Android Keystore, and
+chats' password and tasks are kept encrypted with a key wrapped by the Android Keystore, and
 are never sent to Signal.
 
 Messages, contacts and Signal keys are stored encrypted at rest in SQLite (`sqlite3mc` in

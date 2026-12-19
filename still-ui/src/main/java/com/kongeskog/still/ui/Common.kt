@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -80,6 +81,10 @@ object Icons {
     val Star = lineIcon("Star") {
         moveTo(12f, 3f); lineTo(14.35f, 9.26f); lineTo(21.04f, 9.56f); lineTo(15.8f, 13.74f); lineTo(17.58f, 20.19f)
         lineTo(12f, 16.5f); lineTo(6.42f, 20.19f); lineTo(8.2f, 13.74f); lineTo(2.96f, 9.56f); lineTo(9.65f, 9.26f); close()
+    }
+    val Calendar = lineIcon("Due date") {
+        moveTo(4f, 6f); lineTo(20f, 6f); lineTo(20f, 20f); lineTo(4f, 20f); close()
+        moveTo(4f, 10f); lineTo(20f, 10f); moveTo(8f, 3f); lineTo(8f, 7f); moveTo(16f, 3f); lineTo(16f, 7f)
     }
     val Check = lineIcon("Selected") { moveTo(5f, 12f); lineTo(10f, 17f); lineTo(19f, 7f) }
     val Settings = lineIcon("Settings") {
@@ -155,12 +160,14 @@ fun Screen(
     label: String? = null,
     onTitle: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
+    /** The way back: an arrow, or a cross where the screen is a picker that is closed unchanged. */
+    backIcon: ImageVector = Icons.Back,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(Color.White)) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) {
-                BarAction(Icons.Back, stringResource(R.string.back), onBack)
+                BarAction(backIcon, stringResource(R.string.back), onBack)
                 Spacer(Modifier.width(4.dp))
             } else {
                 Spacer(Modifier.width(12.dp))
@@ -223,7 +230,12 @@ fun ListRow(
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
-        Modifier.fillMaxWidth().height(72.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp),
+        // As high as its lines need, and no less than a finger: one line is 56dp, as in Messages' settings.
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

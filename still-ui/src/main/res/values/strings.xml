@@ -418,9 +418,7 @@
     </plurals>
     <string name="advanced">Advanced</string>
     <string name="task_list">Task list</string>
-    <string name="task_chat">Tasks</string>
     <string name="task">Task</string>
-    <string name="task_explain">Shows the open tasks of a CalDAV list as a chat of their own. A new task arrives like a new message. To tick one off, press and hold it. Nothing goes to Signal.</string>
     <string name="task_account">Account</string>
     <string name="task_not_set_up">Not set up</string>
     <string name="task_lists">Lists</string>
@@ -432,7 +430,6 @@
     <string name="task_never">Never</string>
     <string name="task_sync_now">Sync now</string>
     <string name="task_syncing">Syncing…</string>
-    <string name="task_account_explain">The address of the CalDAV server, such as tasks.example.org, and its sign-in. Only https is used. An app password is best, where the server offers one.</string>
     <string name="task_server">Server address</string>
     <string name="task_user">User name</string>
     <string name="task_password">Password</string>
@@ -440,7 +437,6 @@
     <string name="task_connecting">Connecting…</string>
     <string name="task_sign_out">Remove account</string>
     <string name="task_sign_out_sure">Tap again to remove</string>
-    <string name="task_lists_explain">The tasks of these lists are shown.</string>
     <string name="task_lists_none">Set up the account first.</string>
     <string name="task_once_daily">Once a day</string>
     <string name="task_twice_daily">Twice a day</string>
@@ -448,8 +444,6 @@
     <string name="task_every_hours">Every %d hours</string>
     <string name="task_daily_at">Daily at %s</string>
     <string name="task_every_from">Every %1$d hours from %2$s</string>
-    <string name="task_time_daily">Tasks are synced once a day at this time.</string>
-    <string name="task_time_every">From this time, every %1$d hours: %2$s.</string>
     <string name="task_hour">Hour</string>
     <string name="task_minute">Minute</string>
     <string name="task_done">Done</string>
@@ -457,8 +451,24 @@
     <string name="task_due_at">Due %s</string>
     <string name="task_overdue">Overdue since %s</string>
     <string name="task_in_list">In %s</string>
-    <string name="task_read_only">Nothing can be written here. Press and hold a task to tick it off.</string>
     <string name="task_none_open">No open tasks</string>
+    <string name="task_new">New task</string>
+    <string name="task_add">Add task</string>
+    <string name="task_set_due">Due date</string>
+    <string name="task_no_due">No date</string>
+    <string name="task_due_on">Due %s</string>
+    <string name="task_apply">Done</string>
+    <string name="task_time_of_day">Time</string>
+    <string name="task_no_time">No time</string>
+    <string name="task_done_list">Ticked off</string>
+    <string name="task_done_none">Nothing ticked off in the last 30 days.</string>
+    <string name="task_done_on">Done %s</string>
+    <string name="task_can_create">Add new tasks</string>
+    <string name="task_settings">Task list settings</string>
+    <string name="task_turn_off">Turn off task list</string>
+    <string name="task_turn_off_sure">Tap again to turn off</string>
+    <string name="task_tick">Tick off</string>
+    <string name="task_ticked">Ticked off</string>
     <string name="task_problem_address">Not a valid https address</string>
     <string name="task_problem_login">Sign-in failed</string>
     <string name="task_problem_not_found">No CalDAV service at this address</string>

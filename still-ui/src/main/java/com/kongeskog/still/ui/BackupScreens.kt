@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -78,14 +77,12 @@ fun BackupScreen(
         BackupPage.Key -> stringResource(R.string.recovery_key_title)
     }
     Screen(title, onBack) {
-        val pageScroll = rememberScrollState()
-        PagedByKeys(pageScroll)
-        Column(Modifier.fillMaxSize().pagedScroll(pageScroll)) {
+        PagedColumn(Modifier.fillMaxSize()) {
             when (page) {
                 BackupPage.Main -> {
                     if (!state.hasKey) {
                         HelpText(stringResource(R.string.backup_no_key))
-                        return@Column
+                        return@PagedColumn
                     }
                     HelpText(stringResource(R.string.backup_explain))
                     NavRow(stringResource(R.string.backup_folder), state.folder ?: stringResource(R.string.backup_no_folder), onFolder)
@@ -153,9 +150,7 @@ sealed interface RestoreUi {
 @Composable
 fun RestoreScreen(state: RestoreUi, onBack: () -> Unit, onPickFolder: () -> Unit, onRestore: (String) -> Unit, onDone: () -> Unit) {
     Screen(stringResource(R.string.restore), onBack) {
-        val pageScroll = rememberScrollState()
-        PagedByKeys(pageScroll)
-        Column(Modifier.fillMaxSize().pagedScroll(pageScroll)) {
+        PagedColumn(Modifier.fillMaxSize()) {
             when (state) {
                 RestoreUi.PickFolder, RestoreUi.NoBackup -> {
                     HelpText(stringResource(if (state == RestoreUi.NoBackup) R.string.restore_no_backup else R.string.restore_pick_folder))

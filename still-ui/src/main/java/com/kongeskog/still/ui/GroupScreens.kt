@@ -1,5 +1,6 @@
 package com.kongeskog.still.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -46,7 +46,7 @@ fun DescriptionScreen(group: String, current: String, canEdit: Boolean, onBack: 
             )
             PrimaryButton(stringResource(R.string.save), Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = text.trim() != current.trim()) { onSave(text.trim()) }
         } else {
-            Column(Modifier.fillMaxSize().pagedScroll(rememberScrollState()).padding(16.dp)) {
+            PagedColumn(Modifier.fillMaxSize(), padding = PaddingValues(16.dp)) {
                 TextMMD(current, style = MaterialTheme.typography.bodyLarge)
             }
         }
@@ -70,7 +70,7 @@ fun GroupLinkScreen(
     var resetting by remember { mutableStateOf(false) }
     Screen(stringResource(R.string.group_link), onBack, label = state.group) {
         val on = state.mode != LinkMode.Off
-        Column(Modifier.fillMaxSize().pagedScroll(rememberScrollState())) {
+        PagedColumn(Modifier.fillMaxSize()) {
             if (state.admin) SwitchRow(stringResource(R.string.group_link), on) { onMode(if (it) LinkMode.Anyone else LinkMode.Off) }
             val link = state.link
             if (on && link != null) {
@@ -108,7 +108,7 @@ fun PendingMembersScreen(
     Screen(stringResource(R.string.requests_and_invites), onBack, label = group) {
         val list = rememberLazyListState()
         PagedByKeys(list)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(list), state = list) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(list), state = list, contentPadding = pageRoom()) {
             item(key = "rh") { GroupSectionHeader(stringResource(R.string.requests)) }
             if (requests.isEmpty()) {
                 item(key = "r0") { TextMMD(stringResource(R.string.no_requests), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium) }
@@ -211,7 +211,7 @@ sealed interface JoinUi {
 @Composable
 fun JoinGroupScreen(state: JoinUi, onBack: () -> Unit, onJoin: () -> Unit) {
     Screen(stringResource(R.string.join_group), onBack) {
-        Column(Modifier.fillMaxSize().pagedScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PagedColumn(Modifier.fillMaxSize(), padding = PaddingValues(16.dp), spacing = 12.dp) {
             when (state) {
                 JoinUi.Loading -> TextMMD(stringResource(R.string.working), style = MaterialTheme.typography.bodyLarge)
                 is JoinUi.Problem -> TextMMD(state.text, style = MaterialTheme.typography.bodyLarge)

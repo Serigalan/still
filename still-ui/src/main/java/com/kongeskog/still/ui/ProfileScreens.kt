@@ -1,14 +1,12 @@
 package com.kongeskog.still.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -46,7 +44,7 @@ fun ProfileScreen(state: ProfileUi, onBack: () -> Unit, onName: () -> Unit, onAb
         when (state) {
             ProfileUi.Loading -> TextMMD(stringResource(R.string.working), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
             ProfileUi.Offline -> TextMMD(stringResource(R.string.profile_offline), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-            is ProfileUi.Ready -> Column(Modifier.fillMaxSize().pagedScroll(rememberScrollState())) {
+            is ProfileUi.Ready -> PagedColumn(Modifier.fillMaxSize()) {
                 NavRow(stringResource(R.string.profile_name), state.name, onName)
                 NavRow(stringResource(R.string.about_me), state.about.ifBlank { stringResource(R.string.about_hint) }, onAbout)
                 NavRow(stringResource(R.string.profile_username), state.username ?: stringResource(R.string.set_up_username), onUsername)
@@ -73,7 +71,7 @@ fun ProfileNameScreen(given: String, family: String, save: SaveUi, onBack: () ->
     var first by remember { mutableStateOf(given) }
     var last by remember { mutableStateOf(family) }
     Screen(stringResource(R.string.profile_name), onBack) {
-        Column(Modifier.fillMaxSize().pagedScroll(rememberScrollState())) {
+        PagedColumn(Modifier.fillMaxSize()) {
             TextFieldMMD(
                 value = first, onValueChange = { first = it.take(NAME_LIMIT) }, modifier = Modifier.fillMaxWidth().padding(16.dp),
                 textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
@@ -97,7 +95,7 @@ fun ProfileNameScreen(given: String, family: String, save: SaveUi, onBack: () ->
 fun AboutScreen(current: String, save: SaveUi, onBack: () -> Unit, onSave: (String) -> Unit) {
     var text by remember { mutableStateOf(current) }
     Screen(stringResource(R.string.about_me), onBack) {
-        Column(Modifier.fillMaxSize().pagedScroll(rememberScrollState())) {
+        PagedColumn(Modifier.fillMaxSize()) {
             TextFieldMMD(
                 value = text, onValueChange = { text = it.replace('\n', ' ').take(ABOUT_LIMIT) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp).padding(16.dp),
@@ -122,7 +120,7 @@ fun UsernameScreen(current: String?, save: SaveUi, onBack: () -> Unit, onSave: (
     var number by remember { mutableStateOf(parts.second.orEmpty()) }
     var deleting by remember { mutableStateOf(false) }
     Screen(stringResource(R.string.profile_username), onBack, label = current) {
-        Column(Modifier.fillMaxSize().pagedScroll(rememberScrollState())) {
+        PagedColumn(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextFieldMMD(
                     value = nickname, onValueChange = { nickname = it.filter { c -> c.isLetterOrDigit() || c == '_' }.take(32) },

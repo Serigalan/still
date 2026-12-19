@@ -10,7 +10,16 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import android.util.LruCache
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,7 +44,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -326,13 +334,18 @@ fun ConversationScreen(
     /** How fast voice notes play, and the button that changes it while one plays. */
     voiceSpeed: Float = 1f,
     onVoiceSpeed: () -> Unit = {},
-    /** What stands in the composer's place when [onSend] is null; by default, that sending is off. */
-    readOnly: String? = null,
     onSend: ((String) -> Unit)?,
 ) {
     val list = rememberLazyListState()
+    // Where the list is held while its photos load: the first unread message at the top, or,
+    // with none, the newest at the bottom. A photo that finishes late would otherwise push the
+    // messages about; holding ends when the reader turns a page or taps.
+    var holding by remember(conversationKey) { mutableStateOf(false) }
+    var holdTop by remember(conversationKey) { mutableStateOf<Long?>(null) }
+    // Hidden until it is first placed, so that e-ink draws it once, where it belongs.
+    var placed by remember(conversationKey) { mutableStateOf(false) }
     // Laid out from the bottom: forward, down the screen, is towards newer messages.
-    PagedByKeys(list, reversed = true)
+    PagedByKeys(list, reversed = true, onTurn = { holding = false })
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     // A tap on the messages closes the keyboard; a drag still scrolls.
@@ -341,7 +354,10 @@ fun ConversationScreen(
         focus.clearFocus()
     }
     val tapToDismiss = Modifier.pointerInput(Unit) {
-        detectTapGestures { dismissKeyboard() }
+        detectTapGestures {
+            holding = false
+            dismissKeyboard()
+        }
     }
     val scope = rememberCoroutineScope()
     // Opened with unread messages, the first of them is shown at the top, once it is known; after
@@ -349,14 +365,49 @@ fun ConversationScreen(
     val unreadAt = messages.indexOfFirst { it.firstUnread }
     val unreadId = messages.getOrNull(unreadAt)?.id
     var shownUnread by remember(conversationKey) { mutableStateOf<Long?>(null) }
+    val current by rememberUpdatedState(messages)
+    val hold: suspend () -> Unit = {
+        val top = holdTop
+        val at = if (top == null) -1 else current.indexOfFirst { it.id == top }
+        if (at >= 0) showAtTop(list, current.lastIndex - at) else list.scrollToItem(0)
+    }
     LaunchedEffect(messages.lastOrNull()?.id, unreadId) {
         if (messages.isEmpty()) return@LaunchedEffect
-        if (unreadId != null && unreadId != shownUnread) {
-            shownUnread = unreadId
-            showAtTop(list, messages.lastIndex - unreadAt)
-        } else {
-            list.scrollToItem(0)
+        try {
+            val top = if (unreadId != null && unreadId != shownUnread) unreadId else null
+            if (top != null) shownUnread = top
+            // The photos of what will be in view are loaded first, so that they take their room
+            // before the list is placed. A slow one is not waited for long: holding covers it.
+            val from = if (top != null) unreadAt else (messages.size - PRELOAD).coerceAtLeast(0)
+            val photos = messages.subList(from, minOf(messages.size, from + PRELOAD))
+                .filter { it.viewOnce == null }
+                .flatMap { m -> m.attachments.mapNotNull { if (it.type == AttachmentType.Photo) it.path else null } }
+            if (photos.isNotEmpty()) {
+                withTimeoutOrNull(2_000) { coroutineScope { photos.map { async { BubbleImages.load(it) } }.awaitAll() } }
+            }
+            holdTop = top
+            holding = true
+            hold()
+        } finally {
+            placed = true
         }
+    }
+    LaunchedEffect(holding) {
+        if (!holding) return@LaunchedEffect
+        var viewport = -1
+        var sizes = emptyMap<Any, Int>()
+        snapshotFlow { list.layoutInfo.viewportSize.height to list.layoutInfo.visibleItemsInfo.associate { it.key to it.size } }
+            .collect { (height, now) ->
+                // The keyboard or the mention list changing the room ends it: that is the reader's doing.
+                if (viewport >= 0 && height != viewport) {
+                    holding = false
+                    return@collect
+                }
+                val grew = now.any { (key, size) -> sizes[key].let { it != null && it != size } }
+                viewport = height
+                sizes = now
+                if (grew) hold()
+            }
     }
     // A tap on a quote goes to the message it quotes, loading earlier messages until it is there.
     var seeking by remember(conversationKey) { mutableStateOf<Long?>(null) }
@@ -373,6 +424,7 @@ fun ConversationScreen(
         }
     }
     val onQuote: (Long) -> Unit = { target ->
+        holding = false
         val at = messages.indexOfFirst { it.id == target }
         if (at >= 0) scope.launch { showAtTop(list, messages.lastIndex - at) } else seeking = target
     }
@@ -424,7 +476,11 @@ fun ConversationScreen(
                 Spacer(Modifier.fillMaxSize().then(tapToDismiss))
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().then(tapToDismiss).pagedSwipe(list, reversed = true),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (placed) 1f else 0f }
+                        .then(tapToDismiss)
+                        .pagedSwipe(list, reversed = true, onTurn = { holding = false }),
                     state = list,
                     // Laid out from the newest message up, so that it stays in view when the keyboard
                     // opens, a photo finishes loading or a reaction arrives.
@@ -481,7 +537,7 @@ fun ConversationScreen(
             GroupBarView(groupBar, onGroupBar)
         } else if (onSend == null) {
             Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-                TextMMD(readOnly ?: stringResource(R.string.sending_is_off_in_settings), style = MaterialTheme.typography.bodyMedium)
+                TextMMD(stringResource(R.string.sending_is_off_in_settings), style = MaterialTheme.typography.bodyMedium)
             }
         } else {
             val banner = if (editing != null) stringResource(R.string.editing) else replyingTo
@@ -859,7 +915,7 @@ private fun MentionPicker(names: List<String>, room: androidx.compose.ui.unit.Dp
     Column(modifier.fillMaxWidth().background(Color.White)) {
         // Set off from the messages, unless it fills their room: the header's rule is there already.
         if (56.dp * rows + 1.dp * rows < room) HorizontalDividerMMD()
-        Column(Modifier.fillMaxWidth().heightIn(max = 224.dp).pagedScroll(rememberScrollState())) {
+        PagedColumn(Modifier.fillMaxWidth().heightIn(max = 224.dp), keys = false) {
             names.forEachIndexed { index, name ->
                 if (index > 0) DottedDivider()
                 Row(
@@ -943,11 +999,27 @@ private fun Composer(
     }
 }
 
+/** How many messages, from where a conversation opens, have their photos loaded before it is shown. */
+private const val PRELOAD = 8
+
+/** The photos of the bubbles, decoded small, kept while there is room so that they are there at once. */
+object BubbleImages {
+    private val cache = object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.asAndroidBitmap().byteCount
+    }
+
+    fun cached(path: String): ImageBitmap? = cache.get(path)
+
+    suspend fun load(path: String): ImageBitmap? = cache.get(path) ?: withContext(Dispatchers.IO) {
+        decode(path, 480)?.also { cache.put(path, it) }
+    }
+}
+
 /** A photo inside a bubble, decoded small off the main thread. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BubbleImage(path: String, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val image by produceState<ImageBitmap?>(null, path) { value = withContext(Dispatchers.IO) { decode(path, 480) } }
+    val image by produceState(BubbleImages.cached(path), path) { if (value == null) value = BubbleImages.load(path) }
     val bitmap = image
     if (bitmap == null) {
         Box(Modifier.size(200.dp, 120.dp).combinedClickable(onClick = onClick, onLongClick = onLongClick))
@@ -1057,10 +1129,8 @@ fun MessageScreen(
     // Ending a poll asks once more in the same row, as deleting a conversation does.
     var ending by remember { mutableStateOf(false) }
     // A long list of actions pages with the volume keys like any other.
-    val scroll = rememberScrollState()
-    PagedByKeys(scroll)
     Screen(stringResource(R.string.message), onBack, label = listOfNotNull(state.sent, state.status).joinToString(" · ")) {
-      Column(Modifier.fillMaxSize().pagedScroll(scroll)) {
+      PagedColumn(Modifier.fillMaxSize()) {
         TextMMD(state.body, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
         HorizontalDividerMMD(thickness = 1.dp)
         if (state.canWrite) {
@@ -1106,7 +1176,7 @@ fun PollVotesScreen(state: PollVotesUi, onBack: () -> Unit, onEnd: () -> Unit) {
     Screen(stringResource(if (state.ended) R.string.poll_results else R.string.poll_details), onBack) {
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
             item {
                 TextMMD(stringResource(R.string.question), Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp), style = MaterialTheme.typography.bodySmall)
                 TextMMD(state.question, Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -1191,9 +1261,7 @@ fun NewPollScreen(onBack: () -> Unit, onSend: (question: String, options: List<S
     var allowMultiple by remember { mutableStateOf(false) }
     val filled = options.map { it.trim() }.filter { it.isNotEmpty() }
     Screen(stringResource(R.string.create_poll), onBack) {
-        val pageScroll = rememberScrollState()
-        PagedByKeys(pageScroll)
-        Column(Modifier.weight(1f).fillMaxWidth().pagedScroll(pageScroll)) {
+        PagedColumn(Modifier.weight(1f).fillMaxWidth()) {
             PollField(question, stringResource(R.string.question)) { question = it }
             options.forEachIndexed { i, text ->
                 PollField(text, stringResource(R.string.option_n, i + 1)) { changed ->
@@ -1374,7 +1442,7 @@ fun CallScreen(
             var confirmingRemove by remember(state.participants) { mutableStateOf<Long?>(null) }
             val people = rememberLazyListState()
             PagedByKeys(people)
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(people), state = people) {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(people), state = people, contentPadding = pageRoom()) {
                 if (state.waitingForApproval) {
                     item(key = "waiting_approval") {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 28.dp)) {
@@ -1536,7 +1604,7 @@ fun CallAudioScreen(options: List<CallAudioOption>, selectedId: Int, onSelect: (
     Screen(stringResource(R.string.audio), onBack) {
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
             items(options.size, key = { options[it].id }) { i ->
                 val option = options[i]
                 ChoiceRow(option.label, option.id == selectedId) { onSelect(option.id) }

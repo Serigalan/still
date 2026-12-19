@@ -1,5 +1,6 @@
 package com.kongeskog.still.ui
 
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
@@ -59,11 +59,10 @@ sealed interface LinkUi {
 @Composable
 fun LinkScreen(state: LinkUi, onBack: () -> Unit, onRetry: () -> Unit) {
     Screen(stringResource(R.string.link_to_signal), onBack) {
-        val pageScroll = rememberScrollState()
-        PagedByKeys(pageScroll)
-        Column(
-            Modifier.weight(1f).fillMaxWidth().pagedScroll(pageScroll).padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        PagedColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            spacing = 8.dp,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             when (state) {

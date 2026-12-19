@@ -294,7 +294,10 @@ private sealed interface Nav {
     data class BackupSettings(val page: BackupPage) : Nav
     data object Restore : Nav
     data class TaskSettings(val page: com.kongeskog.still.ui.TaskPage) : Nav
-    data object TaskChat : Nav
+    data class TaskChat(val id: Long) : Nav
+    data class TaskDone(val id: Long) : Nav
+    data class TaskMenu(val id: Long) : Nav
+    data class TaskChatActions(val id: Long) : Nav
     data class Task(val id: Long) : Nav
     data class CallLinkLobby(val url: String) : Nav
 }
@@ -544,7 +547,7 @@ class MainActivity : ComponentActivity() {
         if (showCall) requestedCall.value = true
         if (answerCall) requestedAnswerCall.value = true
         val id = intent?.getLongExtra(SignalClient.EXTRA_THREAD, 0L) ?: 0L
-        if ((id > 0 || id == com.kongeskog.still.bridge.Tasks.THREAD_ID) && !showCall) requestedThread.value = id
+        if ((id > 0 || com.kongeskog.still.bridge.Tasks.isChat(id)) && !showCall) requestedThread.value = id
         val dataUri = intent?.data?.toString()
         if (dataUri != null && CallLinks.isCallLink(dataUri)) {
             requestedCallLink.value = dataUri
@@ -592,12 +595,12 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(requested) {
             requested?.let {
                 stack.clear()
-                stack.addAll(listOf(Nav.Threads, if (it == com.kongeskog.still.bridge.Tasks.THREAD_ID) Nav.TaskChat else Nav.Chat(it)))
+                stack.addAll(listOf(Nav.Threads, if (com.kongeskog.still.bridge.Tasks.isChat(it)) Nav.TaskChat(it) else Nav.Chat(it)))
                 requestedThread.value = null
             }
         }
         LaunchedEffect(top) {
-            shownThread = (top as? Nav.Chat)?.thread ?: com.kongeskog.still.bridge.Tasks.THREAD_ID.takeIf { top == Nav.TaskChat }
+            shownThread = (top as? Nav.Chat)?.thread ?: (top as? Nav.TaskChat)?.id
             publishVisible()
         }
         BackHandler(enabled = stack.size > 1, onBack = pop)
@@ -612,7 +615,7 @@ class MainActivity : ComponentActivity() {
         // instead of an empty screen followed by a second redraw.
         val threads by remember { client.threads() }.collectAsState(emptyList())
         val archived by remember { client.archivedCount() }.collectAsState(0)
-        val taskChat by com.kongeskog.still.bridge.Tasks.chat.collectAsState()
+        val taskChats by com.kongeskog.still.bridge.Tasks.chats.collectAsState()
         LaunchedEffect(Unit) { com.kongeskog.still.bridge.Tasks.load(this@MainActivity) }
         // The message being replied to, per conversation, survives a visit to another screen.
         var reply by remember { mutableStateOf<Pair<Long, Long>?>(null) }
@@ -772,13 +775,14 @@ class MainActivity : ComponentActivity() {
                 val archivedThreads by remember { client.threads(archived = true) }.collectAsState(lastArchived)
                 if (archivedThreads != null) lastArchived = archivedThreads
                 val list = archivedThreads ?: return
-                val archivedItems = remember(list) {
-                    list.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, it.pinned, it.request) }
+                val archivedItems = remember(list, taskChats) {
+                    val items = list.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, it.pinned, it.request) }
+                    withTaskChats(this@MainActivity, items, list.map { it.time }, list.map { false }, taskChats, ::shortTime, archived = true)
                 }
                 ConversationListScreen(
                     archivedItems,
-                    status = null, onOpen = { push(Nav.Chat(it)) }, onNew = {}, onSettings = {}, onBack = pop,
-                    onLongPress = { push(Nav.ChatActions(it)) },
+                    status = null, onOpen = { push(if (com.kongeskog.still.bridge.Tasks.isChat(it)) Nav.TaskChat(it) else Nav.Chat(it)) }, onNew = {}, onSettings = {}, onBack = pop,
+                    onLongPress = { push(if (com.kongeskog.still.bridge.Tasks.isChat(it)) Nav.TaskChatActions(it) else Nav.ChatActions(it)) },
                 )
             }
             Nav.NewGroup -> {
@@ -818,21 +822,21 @@ class MainActivity : ComponentActivity() {
                         else -> shownConnection = connection
                     }
                 }
-                val threadItems = remember(threads, taskChat) {
+                val threadItems = remember(threads, taskChats) {
                     val items = threads.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, it.pinned, it.request) }
-                    withTaskChat(this@MainActivity, items, threads.map { it.time }, threads.map { it.pinned }, taskChat, ::shortTime)
+                    withTaskChats(this@MainActivity, items, threads.map { it.time }, threads.map { it.pinned }, taskChats, ::shortTime)
                 }
                 ConversationListScreen(
-                    archived = archived, onArchived = { push(Nav.Archived) },
+                    archived = archived + (taskChats?.count { it.archived } ?: 0), onArchived = { push(Nav.Archived) },
                     threads = threadItems,
                     // A connection problem matters most, then a running import, then a build that is getting old.
                     status = shownConnection?.let(client::connectionText) ?: history ?: getString(R.string.app_update_due).takeIf { client.updateDue },
-                    onOpen = { push(if (it == com.kongeskog.still.bridge.Tasks.THREAD_ID) Nav.TaskChat else Nav.Chat(it)) },
+                    onOpen = { push(if (com.kongeskog.still.bridge.Tasks.isChat(it)) Nav.TaskChat(it) else Nav.Chat(it)) },
                     onNew = { push(Nav.Contacts) },
                     onSettings = { push(Nav.Settings(SettingsPage.Main)) },
                     onSearch = { push(Nav.Search) },
                     onLongPress = {
-                        push(if (it == com.kongeskog.still.bridge.Tasks.THREAD_ID) Nav.TaskSettings(com.kongeskog.still.ui.TaskPage.Main) else Nav.ChatActions(it))
+                        push(if (com.kongeskog.still.bridge.Tasks.isChat(it)) Nav.TaskChatActions(it) else Nav.ChatActions(it))
                     },
                     onStatusClick = if (shownConnection == "Signed out by Signal. Link again.") ({ push(Nav.Relink) }) else null,
                 )
@@ -1061,9 +1065,18 @@ class MainActivity : ComponentActivity() {
                 top.page, lifecycleScope, onBack = pop, onOpen = { push(Nav.TaskSettings(it)) },
                 onReplace = { pop(); push(Nav.TaskSettings(it)) },
             )
-            Nav.TaskChat -> TaskChatPage(
-                settings.largeText, settings.enterSends, onBack = pop,
-                onTask = { push(Nav.Task(it)) }, onSettings = { push(Nav.TaskSettings(com.kongeskog.still.ui.TaskPage.Main)) },
+            is Nav.TaskChat -> TaskChatPage(
+                top.id, settings.largeText, lifecycleScope, onBack = pop,
+                onTask = { push(Nav.Task(it)) }, onMenu = { push(Nav.TaskMenu(top.id)) },
+            )
+            is Nav.TaskDone -> TaskDonePage(top.id, settings.largeText, onBack = pop, onTask = { push(Nav.Task(it)) })
+            is Nav.TaskMenu -> TaskMenuPage(
+                top.id, lifecycleScope, onBack = pop, onDone = { push(Nav.TaskDone(top.id)) },
+                onSettings = { push(Nav.TaskSettings(com.kongeskog.still.ui.TaskPage.Main)) },
+            )
+            is Nav.TaskChatActions -> TaskChatActionsPage(
+                top.id, lifecycleScope, onBack = pop,
+                onSettings = { pop(); push(Nav.TaskSettings(com.kongeskog.still.ui.TaskPage.Main)) },
             )
             is Nav.Task -> TaskDetailPage(top.id, lifecycleScope, onBack = pop)
             Nav.Profile -> {

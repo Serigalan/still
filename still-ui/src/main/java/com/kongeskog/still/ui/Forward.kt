@@ -44,7 +44,7 @@ fun ForwardPickScreen(messages: List<ForwardMessageUi>, initial: Long, onBack: (
         if (at > 0) list.scrollToItem(at)
     }
     Screen(stringResource(R.string.forward), onBack, label = pluralStringResource(R.plurals.forward_picked, picked.size, picked.size)) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(list), state = list) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(list), state = list, contentPadding = pageRoom()) {
             items(messages.size, key = { messages[it].id }) { i ->
                 val m = messages[i]
                 val chosen = m.id in picked
@@ -92,7 +92,7 @@ fun ForwardTargetsScreen(targets: List<ForwardTargetUi>, count: Int, onBack: () 
         )
         val list = rememberLazyListState()
         PagedByKeys(list)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(list), state = list) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(list), state = list, contentPadding = pageRoom()) {
             items(shown.size, key = { shown[it].id }) { i ->
                 val target = shown[i]
                 ChoiceRow(target.title, target.id in picked) {

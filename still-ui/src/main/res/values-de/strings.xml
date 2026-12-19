@@ -418,9 +418,7 @@
     </plurals>
     <string name="advanced">Erweiterte Funktionen</string>
     <string name="task_list">Aufgabenliste</string>
-    <string name="task_chat">Aufgaben</string>
     <string name="task">Aufgabe</string>
-    <string name="task_explain">Zeigt die offenen Aufgaben einer CalDAV-Liste als eigenen Chat. Eine neue Aufgabe kommt an wie eine neue Nachricht. Zum Abhaken lange auf die Aufgabe drücken. Nichts davon geht an Signal.</string>
     <string name="task_account">Konto</string>
     <string name="task_not_set_up">Nicht eingerichtet</string>
     <string name="task_lists">Listen</string>
@@ -432,7 +430,6 @@
     <string name="task_never">Noch nie</string>
     <string name="task_sync_now">Jetzt synchronisieren</string>
     <string name="task_syncing">Synchronisiert …</string>
-    <string name="task_account_explain">Die Adresse des CalDAV-Servers, etwa tasks.example.org, und die Anmeldung dort. Es wird nur https verwendet. Am besten ein App-Passwort, wenn der Server eines anbietet.</string>
     <string name="task_server">Server-Adresse</string>
     <string name="task_user">Benutzername</string>
     <string name="task_password">Passwort</string>
@@ -440,7 +437,6 @@
     <string name="task_connecting">Verbinde …</string>
     <string name="task_sign_out">Konto entfernen</string>
     <string name="task_sign_out_sure">Zum Entfernen erneut tippen</string>
-    <string name="task_lists_explain">Die Aufgaben dieser Listen werden angezeigt.</string>
     <string name="task_lists_none">Richte zuerst das Konto ein.</string>
     <string name="task_once_daily">Einmal täglich</string>
     <string name="task_twice_daily">Zweimal täglich</string>
@@ -448,8 +444,6 @@
     <string name="task_every_hours">Alle %d Stunden</string>
     <string name="task_daily_at">Täglich um %s</string>
     <string name="task_every_from">Alle %1$d Stunden ab %2$s</string>
-    <string name="task_time_daily">Die Aufgaben werden einmal am Tag um diese Uhrzeit synchronisiert.</string>
-    <string name="task_time_every">Ab dieser Uhrzeit alle %1$d Stunden: %2$s.</string>
     <string name="task_hour">Stunde</string>
     <string name="task_minute">Minute</string>
     <string name="task_done">Erledigt</string>
@@ -457,8 +451,24 @@
     <string name="task_due_at">Fällig %s</string>
     <string name="task_overdue">Überfällig seit %s</string>
     <string name="task_in_list">In %s</string>
-    <string name="task_read_only">Hier kann man nichts schreiben. Zum Abhaken lange auf eine Aufgabe drücken.</string>
     <string name="task_none_open">Keine offenen Aufgaben</string>
+    <string name="task_new">Neue Aufgabe</string>
+    <string name="task_add">Aufgabe anlegen</string>
+    <string name="task_set_due">Fälligkeit</string>
+    <string name="task_no_due">Ohne Datum</string>
+    <string name="task_due_on">Fällig %s</string>
+    <string name="task_apply">Fertig</string>
+    <string name="task_time_of_day">Uhrzeit</string>
+    <string name="task_no_time">Ohne Uhrzeit</string>
+    <string name="task_done_list">Abgehakte Aufgaben</string>
+    <string name="task_done_none">In den letzten 30 Tagen wurde nichts abgehakt.</string>
+    <string name="task_done_on">Erledigt %s</string>
+    <string name="task_can_create">Neue Aufgaben anlegen</string>
+    <string name="task_settings">Einstellungen Aufgabenliste</string>
+    <string name="task_turn_off">Aufgabenliste ausschalten</string>
+    <string name="task_turn_off_sure">Nochmal tippen zum Ausschalten</string>
+    <string name="task_tick">Abhaken</string>
+    <string name="task_ticked">Abgehakt</string>
     <string name="task_problem_address">Keine gültige https-Adresse</string>
     <string name="task_problem_login">Anmeldung fehlgeschlagen</string>
     <string name="task_problem_not_found">Unter dieser Adresse gibt es keinen CalDAV-Dienst</string>

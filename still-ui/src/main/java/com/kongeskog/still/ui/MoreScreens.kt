@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -74,7 +73,7 @@ fun ContactsScreen(
         )
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
             if (onNewGroup != null && query.isBlank()) item(key = "group") { NavRow(stringResource(R.string.new_group), onClick = onNewGroup) }
             if (onCallLinks != null && query.isBlank()) item(key = "call_links") { NavRow(stringResource(R.string.call_links), onClick = onCallLinks) }
             if (onFind != null && typed.isEmpty()) {
@@ -110,7 +109,7 @@ fun NewGroupScreen(contacts: List<ContactItem>, busy: Boolean, onBack: () -> Uni
         )
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(pageList), state = pageList) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
             items(contacts.size, key = { contacts[it].id }) { i ->
                 val contact = contacts[i]
                 ChoiceRow(contact.name, contact.id in picked) { picked = if (contact.id in picked) picked - contact.id else picked + contact.id }
@@ -166,7 +165,7 @@ fun DetailsScreen(
     Screen(state.title, onBack, state.label) {
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
             item {
                 NavRow(stringResource(R.string.send_file), onClick = onSendFile)
                 if (state.isGroup && state.canEdit) NavRow(stringResource(R.string.group_name), state.title, onRename)
@@ -261,7 +260,7 @@ fun SearchScreen(
         )
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
             if (namedChats.isNotEmpty()) {
                 item(key = "h_chats") { SectionHeader(stringResource(R.string.search_header_chats)) }
                 items(namedChats.size, key = { "c${namedChats[it].id}" }) { i ->
@@ -303,9 +302,7 @@ val TIMER_CHOICES = listOf(0, 30, 300, 3600, 28800, 86400, 604800, 2419200)
 @Composable
 fun TimerScreen(current: Int, format: (Int) -> String, onBack: () -> Unit, onPick: (Int) -> Unit) {
     Screen(stringResource(R.string.disappearing_messages), onBack) {
-        val pageScroll = rememberScrollState()
-        PagedByKeys(pageScroll)
-        Column(Modifier.fillMaxSize().pagedScroll(pageScroll)) {
+        PagedColumn(Modifier.fillMaxSize()) {
             (TIMER_CHOICES + current).distinct().sorted().forEach { seconds ->
                 ChoiceRow(format(seconds), seconds == current) { onPick(seconds) }
             }
@@ -461,13 +458,11 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
         SettingsPage.About -> stringResource(R.string.about)
     }
     Screen(title, onBack) {
-        val pageScroll = rememberScrollState()
-        PagedByKeys(pageScroll)
-        Column(Modifier.fillMaxSize().pagedScroll(pageScroll)) {
+        PagedColumn(Modifier.fillMaxSize()) {
             when (page) {
                 SettingsPage.Main -> {
                     NavRow(stringResource(R.string.profile), onClick = actions::profile)
-                    NavRow(stringResource(R.string.account), state.number) { onOpen(SettingsPage.Account) }
+                    NavRow(stringResource(R.string.account)) { onOpen(SettingsPage.Account) }
                     NavRow(stringResource(R.string.privacy)) { onOpen(SettingsPage.Privacy) }
                     NavRow(stringResource(R.string.notifications)) { onOpen(SettingsPage.Notifications) }
                     NavRow(stringResource(R.string.chats)) { onOpen(SettingsPage.Chats) }
@@ -622,7 +617,7 @@ fun CallLinksScreen(
     }) {
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
             item(key = "open_link") {
                 NavRow(stringResource(R.string.open_call_link), onClick = onOpenLink)
             }
@@ -763,7 +758,7 @@ fun CallLinkDetailsScreen(
     var confirmingDelete by remember(link.roomId) { mutableStateOf(false) }
     val title = link.name.ifBlank { stringResource(R.string.signal_call) }
     Screen(title, onBack, label = stringResource(R.string.call_link)) {
-        Column(Modifier.fillMaxSize().pagedScroll(rememberScrollState())) {
+        PagedColumn(Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -939,7 +934,7 @@ fun SendCallLinkPickerScreen(
     Screen(title ?: stringResource(R.string.send_call_link_to), onBack) {
         val pageList = rememberLazyListState()
         PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList) {
+        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
             items(threads.size, key = { threads[it].id }) { i ->
                 val t = threads[i]
                 ListRow(t.title, onClick = { onPick(t.id) })

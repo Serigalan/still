@@ -131,7 +131,7 @@ fun PdfScreen(title: String, file: File?, onBack: () -> Unit, onCannotShow: () -
         if (doc == null) return@Screen
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val width = with(LocalDensity.current) { maxWidth.roundToPx() }
-            LazyColumn(Modifier.fillMaxSize().pagedSwipe(list), state = list) {
+            LazyColumn(Modifier.fillMaxSize().pagedSwipe(list), state = list, contentPadding = pageRoom()) {
                 items(doc.ratios.size) { i ->
                     val image by produceState<ImageBitmap?>(null, doc, i, width) {
                         value = withContext(Dispatchers.IO) { doc.render(i, width) }
