@@ -12,7 +12,7 @@
     <string name="app_incoming_call">Incoming call…</string>
     <string name="app_load_earlier">Load earlier</string>
     <string name="app_main_device">Main device</string>
-    <string name="app_make_still_the_main_device">Make Still the main device</string>
+    <string name="app_make_still_the_main_device">Make Sotto the main device</string>
     <string name="app_message">Message</string>
     <string name="app_not_sent">Not sent</string>
     <string name="app_not_sent_tap_to_retry">Not sent. Tap to retry</string>
@@ -22,7 +22,7 @@
     <string name="app_scan_the_signal_desktop_link_code">Scan the Signal Desktop link code</string>
     <string name="app_sending">Sending</string>
     <string name="app_sent">Sent</string>
-    <string name="app_signal_on_this_phone_will_be_signed_">Signal on this phone will be signed out. Still takes its place.</string>
+    <string name="app_signal_on_this_phone_will_be_signed_">Signal on this phone will be signed out. Sotto takes its place.</string>
     <string name="app_today">Today</string>
     <string name="app_typing">typing…</string>
     <string name="app_unknown">Unknown</string>

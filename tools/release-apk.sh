@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and signs a release APK for GitHub Releases (`dist/still-<version>.apk`).
+# Builds and signs a release APK for GitHub Releases (`dist/sotto-<version>.apk`).
 #
 # Reads signing configuration from gitignored `local.properties`:
 #   still.keystore.password=...   (required)
@@ -75,7 +75,7 @@ fi
 
 UNSIGNED_OR_DEFAULT="$ROOT/app/build/outputs/apk/release/app-release.apk"
 mkdir -p "$ROOT/dist"
-OUT="$ROOT/dist/still-${VERSION_NAME}.apk"
+OUT="$ROOT/dist/sotto-${VERSION_NAME}.apk"
 
 if [ -n "$LINEAGE" ]; then
   [ -f "$LINEAGE" ] || { echo "Lineage file not found: $LINEAGE" >&2; exit 1; }

@@ -3,7 +3,7 @@
     <string name="channel_calls">Calls</string>
     <string name="channel_ongoing_calls">Ongoing calls</string>
     <string name="channel_connection">Connection</string>
-    <string name="channel_connection_description">Shown while Still is connected to Signal</string>
+    <string name="channel_connection_description">Shown while Sotto is connected to Signal</string>
     <string name="channel_messages">Messages</string>
     <string name="incoming_call">Incoming call</string>
     <string name="ongoing_call">Ongoing call</string>
@@ -54,7 +54,7 @@
     <string name="connecting">Connecting…</string>
     <string name="not_connected">Not connected</string>
     <string name="signed_out">Signed out by Signal. Link again.</string>
-    <string name="signal_version_unsupported">Signal no longer accepts this version. Still must be updated.</string>
+    <string name="signal_version_unsupported">Signal no longer accepts this version. Sotto must be updated.</string>
     <string name="channel_missed_calls">Missed calls</string>
     <string name="missed_call">Missed call</string>
 </resources>

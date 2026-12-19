@@ -3,7 +3,7 @@
     <string name="channel_calls">Anrufe</string>
     <string name="channel_ongoing_calls">Laufende Anrufe</string>
     <string name="channel_connection">Verbindung</string>
-    <string name="channel_connection_description">Wird angezeigt, solange Still mit Signal verbunden ist</string>
+    <string name="channel_connection_description">Wird angezeigt, solange Sotto mit Signal verbunden ist</string>
     <string name="channel_messages">Nachrichten</string>
     <string name="incoming_call">Eingehender Anruf</string>
     <string name="ongoing_call">Laufender Anruf</string>
@@ -54,7 +54,7 @@
     <string name="connecting">Verbinde…</string>
     <string name="not_connected">Nicht verbunden</string>
     <string name="signed_out">Von Signal abgemeldet. Bitte erneut koppeln.</string>
-    <string name="signal_version_unsupported">Signal akzeptiert diese Version nicht mehr. Still muss aktualisiert werden.</string>
+    <string name="signal_version_unsupported">Signal akzeptiert diese Version nicht mehr. Sotto muss aktualisiert werden.</string>
     <string name="channel_missed_calls">Verpasste Anrufe</string>
     <string name="missed_call">Verpasster Anruf</string>
 </resources>

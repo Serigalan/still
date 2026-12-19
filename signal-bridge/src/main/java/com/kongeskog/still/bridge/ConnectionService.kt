@@ -200,7 +200,7 @@ internal object Notifier {
     fun connection(context: Context, state: String): Notification =
         Notification.Builder(context, CONNECTION_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_still)
-            .setContentTitle("Still")
+            .setContentTitle("Sotto")
             .setContentText(state)
             .setOngoing(true)
             .setContentIntent(open(context, null))

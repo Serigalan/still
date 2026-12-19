@@ -106,7 +106,7 @@ def latest_ringrtc_maven_version() -> str:
 
 
 def bump_app_version() -> tuple[str, int]:
-    """Increment patch versionName (X.Y.Z -> X.Y.(Z+1)), versionCode (+1), and USER_AGENT Still/X.Y.Z."""
+    """Increment patch versionName (X.Y.Z -> X.Y.(Z+1)), versionCode (+1), and USER_AGENT Sotto/X.Y.Z."""
     gradle_text = APP_GRADLE.read_text(encoding="utf-8")
     code_m = re.search(r"(\bversionCode\s*=\s*)(\d+)", gradle_text)
     name_m = re.search(r'(\bversionName\s*=\s*")(\d+)\.(\d+)\.(\d+)(")', gradle_text)
@@ -128,7 +128,7 @@ def bump_app_version() -> tuple[str, int]:
     APP_GRADLE.write_text(gradle_text, encoding="utf-8")
 
     env_text = ENV_RS.read_text(encoding="utf-8")
-    env_text = env_text.replace(f"Still/{old_name}", f"Still/{new_name}")
+    env_text = env_text.replace(f"Sotto/{old_name}", f"Sotto/{new_name}")
     ENV_RS.write_text(env_text, encoding="utf-8")
 
     print(f"Bumped app version: {old_name} (code {old_code}) -> {new_name} (code {new_code})")

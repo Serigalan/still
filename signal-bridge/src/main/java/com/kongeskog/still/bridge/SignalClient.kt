@@ -349,7 +349,7 @@ class SignalClient private constructor(private val context: Context) {
                     notification.isGroup, context.getString(R.string.new_message), notification.timeMs,
                 )
                 Preview.Nothing -> Notifier.message(
-                    context, notification.threadId, "Still", "Still",
+                    context, notification.threadId, "Sotto", "Sotto",
                     false, context.getString(R.string.new_message), notification.timeMs,
                 )
             }

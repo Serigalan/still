@@ -12,7 +12,7 @@
     <string name="app_incoming_call">Eingehender Anruf…</string>
     <string name="app_load_earlier">Ältere laden</string>
     <string name="app_main_device">Hauptgerät</string>
-    <string name="app_make_still_the_main_device">Still als Hauptgerät festlegen</string>
+    <string name="app_make_still_the_main_device">Sotto als Hauptgerät festlegen</string>
     <string name="app_message">Nachricht</string>
     <string name="app_not_sent">Nicht gesendet</string>
     <string name="app_not_sent_tap_to_retry">Nicht gesendet. Tippen zum Wiederholen</string>
@@ -22,7 +22,7 @@
     <string name="app_scan_the_signal_desktop_link_code">Signal-Desktop-Link-Code scannen</string>
     <string name="app_sending">Wird gesendet</string>
     <string name="app_sent">Gesendet</string>
-    <string name="app_signal_on_this_phone_will_be_signed_">Signal auf diesem Telefon wird abgemeldet. Still tritt an seine Stelle.</string>
+    <string name="app_signal_on_this_phone_will_be_signed_">Signal auf diesem Telefon wird abgemeldet. Sotto tritt an seine Stelle.</string>
     <string name="app_today">Heute</string>
     <string name="app_typing">schreibt…</string>
     <string name="app_unknown">Unbekannt</string>

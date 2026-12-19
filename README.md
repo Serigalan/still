@@ -1,18 +1,19 @@
-# Still
+# Sotto
 
 A Signal client for the Mudita Kompakt,
 designed for its E Ink screen. It talks to the real Signal service, so you keep your number
 and your contacts keep using Signal as before.
 
-Still is **unofficial**. It is not made, endorsed or supported by Signal or by Mudita.
+Sotto is **unofficial**. It is not made, endorsed or supported by Signal or by Mudita.
 
-This is a fork of [kongeskog/still](https://github.com/kongeskog/still). It is its own app,
-**Still Fork** (`com.serigalan.still`), signed with its own key: it installs next to the
-official Still, shares nothing with it, and is linked to Signal as a separate device.
+Sotto began as a fork of [Still](https://github.com/kongeskog/still) by kongeskog and is now
+developed on its own. It is a separate app (`com.serigalan.still`, kept so that updates
+install over earlier builds), signed with its own key: it installs next to Still, shares
+nothing with it, and is linked to Signal as a separate device.
 
 ## Read this first
 
-- Signal has no supported way for other apps to connect. Still builds directly on Signal's
+- Signal has no supported way for other apps to connect. Sotto builds directly on Signal's
   open-source Rust [libsignal](https://github.com/signalapp/libsignal) libraries and can stop
   working whenever Signal changes its service. Expect to update it every month or two.
 - This is early software, used daily by one person. Parts of it have had little or no
@@ -55,8 +56,8 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
 - Your profile: name, About and username
 - Message history transferred from the official app when you link
 - Backups to a folder on the phone, by hand, daily or weekly, in the format of Signal's
-  on-device backups; restore them with your recovery key, also when setting Still up
-- Link and remove secondary devices (such as Signal Desktop) when Still is your main device
+  on-device backups; restore them with your recovery key, also when setting Sotto up
+- Link and remove secondary devices (such as Signal Desktop) when Sotto is your main device
 
 It looks and behaves like Mudita's own Messages app: white screen, no animation, plain rows.
 
@@ -86,11 +87,11 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 `local.properties` must point at your SDK (`sdk.dir=...`). Without a `release.keystore` the
 build is signed with the debug key, which is fine for personal use. If you later switch
 keys without an APK Signature Scheme v3 rotation lineage, Android will refuse to install
-over the old build, and uninstalling deletes Still's copy of your account.
+over the old build, and uninstalling deletes Sotto's copy of your account.
 
 For signed release APKs (including optional v3 signing key rotation via `still.signing.lineage`
 in `local.properties`), run `./tools/release-apk.sh`, which writes a verified
-`dist/still-<version>.apk`.
+`dist/sotto-<version>.apk`.
 
 `gradle assemblePreview` builds an R8-minified side-by-side `…still.rust` app, and
 `gradle assembleDebug -Pemulator` builds a separate `…still.debug` app that includes
@@ -99,16 +100,16 @@ in `local.properties`), run `./tools/release-apk.sh`, which writes a verified
 ## Setting up
 
 Install the APK from the [releases page](https://github.com/Serigalan/still/releases) the way
-you sideload any other app on the Kompakt. It is a separate app from the official Still, so it
+you sideload any other app on the Kompakt. It is a separate app from Still, so it
 starts empty: link it to Signal as a new device and bring your history across while linking.
 Both apps can stay installed. If you stop using one, also remove it under Linked devices in
 Signal.
 
-Still starts as a **linked device**, next to the official Signal app, which keeps working.
-You need an existing Signal account: Still cannot register a new phone number yet. If you
+Sotto starts as a **linked device**, next to the official Signal app, which keeps working.
+You need an existing Signal account: Sotto cannot register a new phone number yet. If you
 have none, create it in the official Signal app first.
 
-1. Open Still and tap **Link to Signal**. A QR code appears.
+1. Open Sotto and tap **Link to Signal**. A QR code appears.
 2. In Signal: Settings > Linked devices > Link a new device.
 3. Scan the code:
    - **Signal is on another phone:** point it at the Kompakt's screen.
@@ -117,13 +118,13 @@ have none, create it in the official Signal app first.
      90 seconds; tap **New code** just before you take the photo to get the full time.
 4. Choose **Transfer message history** if you want your old conversations.
 
-Still restarts, connects, and fills in your conversations. Recent photos and files
+Sotto restarts, connects, and fills in your conversations. Recent photos and files
 come along if your main device offers them; older ones show as a placeholder.
 
 If you have a computer with adb to hand, `tools/show-link-code.sh` reads the code from the
 phone and shows it in your browser instead. It needs Java and this project built once.
 
-Use Still this way for a while. When you are ready to drop the official app:
+Use Sotto this way for a while. When you are ready to drop the official app:
 Settings > Account > **Make this the main device**. This signs the official app out. No SMS
 code is needed and your safety numbers do not change. The way back is to register the
 official app again with your number.
@@ -131,7 +132,7 @@ official app again with your number.
 ## Keeping it working
 
 Signal's servers stop accepting a client version about three months after its release.
-Still shows **Update due** 60 days after its libraries were last brought up to date.
+Sotto shows **Update due** 60 days after its libraries were last brought up to date.
 
 To update: raise the `libsignal` tag in `rust/Cargo.toml` (and `ringrtc-android` in
 `signal-bridge/build.gradle.kts` when needed), update `USER_AGENT` and `LIBRARIES_UPDATED` in
@@ -159,7 +160,7 @@ Calls use Signal's [RingRTC](https://github.com/signalapp/ringrtc).
 
 ## Privacy
 
-Still talks only to Signal's servers. It has no analytics, no crash reporting and no
+Sotto talks only to Signal's servers. It has no analytics, no crash reporting and no
 accounts of its own.
 
 Messages, contacts and Signal keys are stored encrypted at rest in SQLite (`sqlite3mc` in
@@ -170,7 +171,7 @@ notes. Rust heap memory is zeroed on free via `zeroizing-alloc`.
 
 ## Licence
 
-GPL-3.0; see `LICENSE`. Still builds on Signal's [libsignal](https://github.com/signalapp/libsignal)
+GPL-3.0; see `LICENSE`. Sotto builds on Signal's [libsignal](https://github.com/signalapp/libsignal)
 and [RingRTC](https://github.com/signalapp/ringrtc) (AGPL-3.0), `sqlite3mc` (MIT), BoltFFI,
 and `zeroizing-alloc` (MIT/Apache-2.0), with protocol flow originally adapted from
 [signal-cli](https://github.com/AsamK/signal-cli) (GPL-3.0).
