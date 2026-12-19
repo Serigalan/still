@@ -326,6 +326,8 @@ fun ConversationScreen(
     /** How fast voice notes play, and the button that changes it while one plays. */
     voiceSpeed: Float = 1f,
     onVoiceSpeed: () -> Unit = {},
+    /** What stands in the composer's place when [onSend] is null; by default, that sending is off. */
+    readOnly: String? = null,
     onSend: ((String) -> Unit)?,
 ) {
     val list = rememberLazyListState()
@@ -479,7 +481,7 @@ fun ConversationScreen(
             GroupBarView(groupBar, onGroupBar)
         } else if (onSend == null) {
             Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-                TextMMD(stringResource(R.string.sending_is_off_in_settings), style = MaterialTheme.typography.bodyMedium)
+                TextMMD(readOnly ?: stringResource(R.string.sending_is_off_in_settings), style = MaterialTheme.typography.bodyMedium)
             }
         } else {
             val banner = if (editing != null) stringResource(R.string.editing) else replyingTo

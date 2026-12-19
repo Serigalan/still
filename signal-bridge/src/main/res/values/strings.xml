@@ -57,4 +57,6 @@
     <string name="signal_version_unsupported">Signal no longer accepts this version. Sotto must be updated.</string>
     <string name="channel_missed_calls">Missed calls</string>
     <string name="missed_call">Missed call</string>
+    <string name="tasks">Tasks</string>
+    <string name="task_due">Task due</string>
 </resources>

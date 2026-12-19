@@ -27,5 +27,7 @@ dependencies {
     // Signal's calling engine (WebRTC inside). Voice calls only are wired up;
     // all Signal protocol, network, crypto, and encrypted persistence live in Rust (`libstill_ffi.so`).
     implementation("org.signal:ringrtc-android:2.75.0")
+    // CalDAV for the task chat: PROPFIND and REPORT, which HttpURLConnection cannot send.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
 }

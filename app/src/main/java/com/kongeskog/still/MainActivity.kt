@@ -293,6 +293,9 @@ private sealed interface Nav {
     data object Username : Nav
     data class BackupSettings(val page: BackupPage) : Nav
     data object Restore : Nav
+    data class TaskSettings(val page: com.kongeskog.still.ui.TaskPage) : Nav
+    data object TaskChat : Nav
+    data class Task(val id: Long) : Nav
     data class CallLinkLobby(val url: String) : Nav
 }
 
@@ -541,7 +544,7 @@ class MainActivity : ComponentActivity() {
         if (showCall) requestedCall.value = true
         if (answerCall) requestedAnswerCall.value = true
         val id = intent?.getLongExtra(SignalClient.EXTRA_THREAD, 0L) ?: 0L
-        if (id > 0 && !showCall) requestedThread.value = id
+        if ((id > 0 || id == com.kongeskog.still.bridge.Tasks.THREAD_ID) && !showCall) requestedThread.value = id
         val dataUri = intent?.data?.toString()
         if (dataUri != null && CallLinks.isCallLink(dataUri)) {
             requestedCallLink.value = dataUri
@@ -589,11 +592,14 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(requested) {
             requested?.let {
                 stack.clear()
-                stack.addAll(listOf(Nav.Threads, Nav.Chat(it)))
+                stack.addAll(listOf(Nav.Threads, if (it == com.kongeskog.still.bridge.Tasks.THREAD_ID) Nav.TaskChat else Nav.Chat(it)))
                 requestedThread.value = null
             }
         }
-        LaunchedEffect(top) { shownThread = (top as? Nav.Chat)?.thread; publishVisible() }
+        LaunchedEffect(top) {
+            shownThread = (top as? Nav.Chat)?.thread ?: com.kongeskog.still.bridge.Tasks.THREAD_ID.takeIf { top == Nav.TaskChat }
+            publishVisible()
+        }
         BackHandler(enabled = stack.size > 1, onBack = pop)
         val scope = rememberCoroutineScope()
         // Device linking outlives the settings screen: a scan returns to the list, and the
@@ -606,6 +612,8 @@ class MainActivity : ComponentActivity() {
         // instead of an empty screen followed by a second redraw.
         val threads by remember { client.threads() }.collectAsState(emptyList())
         val archived by remember { client.archivedCount() }.collectAsState(0)
+        val taskChat by com.kongeskog.still.bridge.Tasks.chat.collectAsState()
+        LaunchedEffect(Unit) { com.kongeskog.still.bridge.Tasks.load(this@MainActivity) }
         // The message being replied to, per conversation, survives a visit to another screen.
         var reply by remember { mutableStateOf<Pair<Long, Long>?>(null) }
         var editing by remember { mutableStateOf<Pair<Long, Long>?>(null) }
@@ -810,19 +818,22 @@ class MainActivity : ComponentActivity() {
                         else -> shownConnection = connection
                     }
                 }
-                val threadItems = remember(threads) {
-                    threads.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, it.pinned, it.request) }
+                val threadItems = remember(threads, taskChat) {
+                    val items = threads.map { ThreadItem(it.id, it.title, it.snippet, if (it.time > 0) shortTime(it.time) else "", it.unread, it.pinned, it.request) }
+                    withTaskChat(this@MainActivity, items, threads.map { it.time }, threads.map { it.pinned }, taskChat, ::shortTime)
                 }
                 ConversationListScreen(
                     archived = archived, onArchived = { push(Nav.Archived) },
                     threads = threadItems,
                     // A connection problem matters most, then a running import, then a build that is getting old.
                     status = shownConnection?.let(client::connectionText) ?: history ?: getString(R.string.app_update_due).takeIf { client.updateDue },
-                    onOpen = { push(Nav.Chat(it)) },
+                    onOpen = { push(if (it == com.kongeskog.still.bridge.Tasks.THREAD_ID) Nav.TaskChat else Nav.Chat(it)) },
                     onNew = { push(Nav.Contacts) },
                     onSettings = { push(Nav.Settings(SettingsPage.Main)) },
                     onSearch = { push(Nav.Search) },
-                    onLongPress = { push(Nav.ChatActions(it)) },
+                    onLongPress = {
+                        push(if (it == com.kongeskog.still.bridge.Tasks.THREAD_ID) Nav.TaskSettings(com.kongeskog.still.ui.TaskPage.Main) else Nav.ChatActions(it))
+                    },
                     onStatusClick = if (shownConnection == "Signed out by Signal. Link again.") ({ push(Nav.Relink) }) else null,
                 )
             }
@@ -1046,6 +1057,15 @@ class MainActivity : ComponentActivity() {
             }
             is Nav.BackupSettings -> BackupPages(client, top.page, onBack = pop, onOpen = { push(Nav.BackupSettings(it)) }, onRestore = { push(Nav.Restore) })
             Nav.Restore -> RestorePage(client, onBack = pop, onDone = { stack.clear(); stack.add(Nav.Threads) })
+            is Nav.TaskSettings -> TaskSettingsPages(
+                top.page, lifecycleScope, onBack = pop, onOpen = { push(Nav.TaskSettings(it)) },
+                onReplace = { pop(); push(Nav.TaskSettings(it)) },
+            )
+            Nav.TaskChat -> TaskChatPage(
+                settings.largeText, settings.enterSends, onBack = pop,
+                onTask = { push(Nav.Task(it)) }, onSettings = { push(Nav.TaskSettings(com.kongeskog.still.ui.TaskPage.Main)) },
+            )
+            is Nav.Task -> TaskDetailPage(top.id, lifecycleScope, onBack = pop)
             Nav.Profile -> {
                 LaunchedEffect(Unit) {
                     profile = ProfileUi.Loading
@@ -1266,6 +1286,7 @@ class MainActivity : ComponentActivity() {
                 client, top.page, settings, onBack = pop, onOpen = { push(Nav.Settings(it)) },
                 onProfile = { push(Nav.Profile) },
                 onBackups = { push(Nav.BackupSettings(BackupPage.Main)) },
+                onTasks = { push(Nav.TaskSettings(com.kongeskog.still.ui.TaskPage.Main)) },
                 onChecks = { push(Nav.Checks) }, onRelink = { push(Nav.Relink) }, onMakeMain = { push(Nav.MakeMain) },
                 onScan = startLinkScan, devicesVersion = devicesVersion, linkOutcome = linkOutcome,
             )
@@ -2422,8 +2443,11 @@ class MainActivity : ComponentActivity() {
         onScan: () -> Unit, devicesVersion: Int, linkOutcome: String?,
         onProfile: () -> Unit = {},
         onBackups: () -> Unit = {},
+        onTasks: () -> Unit = {},
     ) {
         val account by client.account.collectAsState()
+        val tasksChanged by com.kongeskog.still.bridge.Tasks.changed.collectAsState()
+        val tasksOn = remember(tasksChanged) { com.kongeskog.still.bridge.Tasks.config(this@MainActivity).enabled }
         val connection by client.connection.collectAsState()
         val scope = rememberCoroutineScope()
         var devices by remember { mutableStateOf<List<DeviceRow>?>(null) }
@@ -2525,6 +2549,7 @@ class MainActivity : ComponentActivity() {
             override fun refreshDevices() = refreshDevices()
             override fun profile() = onProfile()
             override fun backups() = onBackups()
+            override fun tasks() = onTasks()
             override fun removeDevice(id: Int) {
                 if (deviceBusy) return
                 scope.launch {
@@ -2552,6 +2577,7 @@ class MainActivity : ComponentActivity() {
                 notifications = settings.notifications, preview = settings.preview.ordinal,
                 groupNotifications = settings.groupNotifications, callNotifications = settings.callNotifications,
                 blockUnknown = settings.blockUnknown,
+                tasks = tasksOn,
                 ringtoneLabel = when (ringtoneSel.mode) {
                     CallRingtones.MODE_SILENT -> getString(com.kongeskog.still.ui.R.string.silent)
                     CallRingtones.MODE_SYSTEM -> ringtoneSel.label ?: getString(com.kongeskog.still.ui.R.string.system_default)

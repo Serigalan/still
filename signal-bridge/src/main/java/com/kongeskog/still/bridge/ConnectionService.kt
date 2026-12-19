@@ -48,6 +48,15 @@ class ConnectionService : Service() {
                 stopSelf()
                 return@launch
             }
+            // The task chat: syncs at the times chosen, and tells of tasks that fall due.
+            launch {
+                Tasks.load(this@ConnectionService)
+                while (true) {
+                    if (Tasks.due(this@ConnectionService)) Tasks.sync(this@ConnectionService)
+                    Tasks.checkDue(this@ConnectionService)
+                    delay(60 * 1000L)
+                }
+            }
             // Scheduled backups: the service runs all the time, so it keeps the clock.
             launch {
                 delay(5 * 60 * 1000L)
@@ -306,6 +315,50 @@ internal object Notifier {
 
     fun cancel(context: Context, threadId: Long) =
         context.getSystemService(NotificationManager::class.java).cancel(THREAD_ID_BASE + threadId.toInt())
+
+    private const val TASKS_ID = 900
+    /** Due-task notifications use the task's id, offset past everything else. */
+    private const val TASK_DUE_BASE = 100_000
+
+    /** New tasks, announced as a new message in the task chat. */
+    fun newTasks(context: Context, titles: List<String>) {
+        if (titles.isEmpty() || SignalClient.get(context).visibleThread == Tasks.THREAD_ID) return
+        createChannels(context)
+        val name = context.getString(R.string.tasks)
+        val person = Person.Builder().setName(name).build()
+        val style = Notification.MessagingStyle(Person.Builder().setName(context.getString(R.string.label_you)).build())
+        val now = System.currentTimeMillis()
+        titles.takeLast(5).forEach { style.addMessage(it, now, person) }
+        val notification = Notification.Builder(context, MESSAGE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_still)
+            .setStyle(style)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setWhen(now)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setContentIntent(open(context, Tasks.THREAD_ID))
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(TASKS_ID, notification)
+    }
+
+    /** A task has fallen due. */
+    fun taskDue(context: Context, id: Long, title: String) {
+        createChannels(context)
+        val notification = Notification.Builder(context, MESSAGE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_still)
+            .setContentTitle(context.getString(R.string.task_due))
+            .setContentText(title)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setContentIntent(open(context, Tasks.THREAD_ID))
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(TASK_DUE_BASE + id.toInt(), notification)
+    }
+
+    /** Clears what the task chat announced. Due notifications stay until tapped or swiped. */
+    fun cancelTasks(context: Context) =
+        context.getSystemService(NotificationManager::class.java).cancel(TASKS_ID)
 
     private fun openCall(context: Context, answer: Boolean): PendingIntent? {
         val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null

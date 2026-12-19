@@ -375,7 +375,7 @@ fun LinkConfirmScreen(
     }
 }
 
-enum class SettingsPage { Main, Account, Devices, Privacy, Notifications, Ringtone, Chats, PageKeys, PageKeysHelp, About }
+enum class SettingsPage { Main, Account, Devices, Privacy, Notifications, Ringtone, Chats, PageKeys, PageKeysHelp, Advanced, About }
 
 /** One other device on the account, as the Linked devices screen shows it. */
 data class DeviceRow(val id: Int, val name: String, val lastSeen: String)
@@ -411,6 +411,8 @@ data class SettingsUi(
     val callNotifications: Boolean = true,
     /** Messages and calls from people neither among the contacts nor accepted are dropped. */
     val blockUnknown: Boolean = false,
+    /** The task chat is turned on. */
+    val tasks: Boolean = false,
 )
 
 interface SettingsActions {
@@ -439,6 +441,8 @@ interface SettingsActions {
     fun profile() {}
     /** Opens the backup settings. */
     fun backups() {}
+    /** Opens the settings of the task chat. */
+    fun tasks() {}
 }
 
 /** Settings as plain rows, one topic per screen. Labels only: a row says what it is and nothing more. */
@@ -453,6 +457,7 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
         SettingsPage.Ringtone -> stringResource(R.string.call_ringtone)
         SettingsPage.Chats -> stringResource(R.string.chats)
         SettingsPage.PageKeys, SettingsPage.PageKeysHelp -> stringResource(R.string.volume_keys)
+        SettingsPage.Advanced -> stringResource(R.string.advanced)
         SettingsPage.About -> stringResource(R.string.about)
     }
     Screen(title, onBack) {
@@ -467,6 +472,7 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                     NavRow(stringResource(R.string.notifications)) { onOpen(SettingsPage.Notifications) }
                     NavRow(stringResource(R.string.chats)) { onOpen(SettingsPage.Chats) }
                     NavRow(stringResource(R.string.backups), onClick = actions::backups)
+                    NavRow(stringResource(R.string.advanced)) { onOpen(SettingsPage.Advanced) }
                     NavRow(stringResource(R.string.about)) { onOpen(SettingsPage.About) }
                 }
                 SettingsPage.Account -> {
@@ -567,6 +573,9 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                     }
                     NavRow(stringResource(R.string.accessibility_settings), onClick = actions::accessibilitySettings)
                     HelpText(stringResource(R.string.page_keys_in_use))
+                }
+                SettingsPage.Advanced -> {
+                    NavRow(stringResource(R.string.task_list), stringResource(if (state.tasks) R.string.on else R.string.off), onClick = actions::tasks)
                 }
                 SettingsPage.About -> {
                     ListRow("Sotto", state.version)
