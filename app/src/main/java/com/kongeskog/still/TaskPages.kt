@@ -17,14 +17,14 @@ import com.kongeskog.still.bridge.TaskProblem
 import com.kongeskog.still.bridge.Tasks
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.saveable.rememberSaveable
 import com.kongeskog.still.ui.ConnectUi
 import com.kongeskog.still.ui.TaskActionUi
 import com.kongeskog.still.ui.TaskChatActionsScreen
 import com.kongeskog.still.ui.TaskChatMenuScreen
 import com.kongeskog.still.ui.TaskChatScreen
-import com.kongeskog.still.ui.TaskComposerUi
-import com.kongeskog.still.ui.TaskDueScreen
+import com.kongeskog.still.ui.TaskDayScreen
+import com.kongeskog.still.ui.TaskNewScreen
+import com.kongeskog.still.ui.TaskNewUi
 import com.kongeskog.still.ui.TaskRowUi
 import com.kongeskog.still.ui.TaskTimeScreen
 import com.kongeskog.still.ui.TaskListUi
@@ -37,6 +37,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.util.Date
 import com.kongeskog.still.ui.R as UiR
@@ -121,7 +122,8 @@ private fun minuteNow(): Long {
 
 /**
  * A list's chat: its open tasks, the nearest due first, to tick off; and in a list that
- * allows it, a line to write a new task into, with a due date if wanted.
+ * allows it, a line that opens a new task, written on a page of its own as the Calendar
+ * writes a new event, with its day and time each picked on a page of their own.
  */
 @Composable
 fun TaskChatPage(id: Long, largeText: Boolean, scope: CoroutineScope, onBack: () -> Unit, onTask: (Long) -> Unit, onMenu: () -> Unit) {
@@ -133,27 +135,41 @@ fun TaskChatPage(id: Long, largeText: Boolean, scope: CoroutineScope, onBack: ()
     val now = minuteNow()
     var ticking by remember { mutableStateOf(setOf<Long>()) }
     var problem by remember { mutableStateOf<String?>(null) }
-    var draft by rememberSaveable { mutableStateOf("") }
-    var due by remember { mutableStateOf<Pair<LocalDate, Int?>?>(null) }
-    var picking by remember { mutableStateOf<Pair<LocalDate, Int?>?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var timing by remember { mutableStateOf(false) }
-    picking?.let { (day, minute) ->
-        if (timing) {
-            BackHandler { timing = false }
-            TaskTimeScreen(
-                minute, onBack = { timing = false },
-                onNone = { picking = day to null; timing = false },
-                onDone = { picking = day to it; timing = false },
-            )
-        } else {
-            BackHandler { picking = null }
-            TaskDueScreen(
-                day, minute, onBack = { picking = null },
-                onChange = { d, m -> picking = d to m },
-                onApply = { due = day to minute; picking = null },
-                onTime = { timing = true },
-            )
+    var draft by remember { mutableStateOf<TaskNewUi?>(null) }
+    var picking by remember { mutableStateOf(TaskPicker.None) }
+    val zone = ZoneId.systemDefault()
+    draft?.let { new ->
+        when (picking) {
+            TaskPicker.Day -> {
+                BackHandler { picking = TaskPicker.None }
+                TaskDayScreen(new.day, onBack = { picking = TaskPicker.None }, onDone = { draft = new.copy(day = it); picking = TaskPicker.None })
+            }
+            TaskPicker.Time -> {
+                BackHandler { picking = TaskPicker.None }
+                TaskTimeScreen(new.minute, onBack = { picking = TaskPicker.None }, onDone = { draft = new.copy(minute = it); picking = TaskPicker.None })
+            }
+            TaskPicker.None -> {
+                BackHandler { if (!new.busy) draft = null }
+                TaskNewScreen(
+                    new,
+                    onBack = { if (!new.busy) draft = null },
+                    onTitle = { draft = draft?.copy(title = it) },
+                    onDue = { draft = draft?.copy(due = it) },
+                    onAllDay = { draft = draft?.copy(allDay = it) },
+                    onPickDay = { picking = TaskPicker.Day },
+                    onPickTime = { picking = TaskPicker.Time },
+                    onCreate = {
+                        val task = new.copy(title = new.title.trim(), busy = true, error = null)
+                        draft = task
+                        // The activity's scope: the server is told even if the chat is left meanwhile.
+                        scope.launch {
+                            val due = if (task.due) dueMillis(task.day, task.minute.takeUnless { task.allDay }, zone) else null
+                            val failed = Tasks.create(context, chat.list, task.title, due, task.due && task.allDay)
+                            draft = if (failed == null) null else draft?.copy(busy = false, error = taskProblemText(context, failed))
+                        }
+                    },
+                )
+            }
         }
         return
     }
@@ -165,7 +181,6 @@ fun TaskChatPage(id: Long, largeText: Boolean, scope: CoroutineScope, onBack: ()
             busy = t.id in ticking,
         )
     }
-    val zone = ZoneId.systemDefault()
     TaskChatScreen(
         title = chat.name, tasks = rows, empty = context.getString(UiR.string.task_none_open), largeText = largeText,
         onBack = onBack, onMenu = onMenu, onOpen = onTask,
@@ -179,33 +194,21 @@ fun TaskChatPage(id: Long, largeText: Boolean, scope: CoroutineScope, onBack: ()
                 problem = failed?.let { taskProblemText(context, it) }
             }
         },
-        notice = problem.takeIf { !chat.writable },
-        composer = if (chat.writable) {
-            TaskComposerUi(
-                due = due?.let { (day, minute) -> taskDayText(context, dueMillis(day, minute, zone), minute == null) },
-                busy = creating, error = problem,
-            )
-        } else null,
-        draft = draft, onDraft = { draft = it },
-        onPickDue = { picking = due ?: (LocalDate.now() to null) },
-        onClearDue = { due = null },
-        onCreate = { title ->
-            creating = true
-            problem = null
-            val chosen = due
-            scope.launch {
-                val failed = Tasks.create(context, chat.list, title, chosen?.let { (day, minute) -> dueMillis(day, minute, zone) }, chosen?.second == null)
-                creating = false
-                if (failed == null) {
-                    draft = ""
-                    due = null
-                } else {
-                    problem = taskProblemText(context, failed)
-                }
+        notice = problem,
+        onNew = if (chat.writable) {
+            {
+                problem = null
+                draft = TaskNewUi(day = LocalDate.now(), minute = nextHour())
             }
-        },
+        } else null,
     )
 }
+
+/** Which picker of a new task is open. */
+private enum class TaskPicker { None, Day, Time }
+
+/** The next full hour, as the Calendar offers for a new event; 23:00 late in the evening. */
+private fun nextHour(): Int = minOf(LocalTime.now().hour + 1, 23) * 60
 
 private fun dueMillis(day: LocalDate, minute: Int?, zone: ZoneId): Long =
     if (minute == null) day.atStartOfDay(zone).toInstant().toEpochMilli()

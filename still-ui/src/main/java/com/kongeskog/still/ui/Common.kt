@@ -82,10 +82,6 @@ object Icons {
         moveTo(12f, 3f); lineTo(14.35f, 9.26f); lineTo(21.04f, 9.56f); lineTo(15.8f, 13.74f); lineTo(17.58f, 20.19f)
         lineTo(12f, 16.5f); lineTo(6.42f, 20.19f); lineTo(8.2f, 13.74f); lineTo(2.96f, 9.56f); lineTo(9.65f, 9.26f); close()
     }
-    val Calendar = lineIcon("Due date") {
-        moveTo(4f, 6f); lineTo(20f, 6f); lineTo(20f, 20f); lineTo(4f, 20f); close()
-        moveTo(4f, 10f); lineTo(20f, 10f); moveTo(8f, 3f); lineTo(8f, 7f); moveTo(16f, 3f); lineTo(16f, 7f)
-    }
     val Check = lineIcon("Selected") { moveTo(5f, 12f); lineTo(10f, 17f); lineTo(19f, 7f) }
     val Settings = lineIcon("Settings") {
         listOf(6f to 15f, 12f to 7f, 18f to 13f).forEach { (y, knob) ->

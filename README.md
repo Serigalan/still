@@ -62,7 +62,8 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
   becomes a chat of its own, synced at times you choose. Open tasks are listed nearest due
   first, with their date above and a box to tick them off; due tasks are bold. A new task
   arrives like a new message, and in lists you allow it, new tasks can be written from the
-  chat, with a due date if wanted. Tasks ticked off in the last 30 days stay viewable from the
+  chat, on a page laid out like a new event in Mudita's Calendar, with a due day picked from a
+  month and a time if wanted. Tasks ticked off in the last 30 days stay viewable from the
   chat's menu. Task chats can be pinned, archived and marked unread like any other, and you
   can be notified when a task falls due
 

@@ -1,6 +1,19 @@
 package com.kongeskog.still.ui
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import com.mudita.mmd.components.switcher.SwitchMMD
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -310,18 +323,10 @@ data class TaskRowUi(
     val busy: Boolean = false,
 )
 
-/** The line for a new task, in a list that allows them. */
-data class TaskComposerUi(
-    /** The due date chosen for the new task, already worded; null for none. */
-    val due: String?,
-    val busy: Boolean,
-    val error: String?,
-)
-
 /**
  * A task list as a chat: the open tasks, the nearest due first, each with a box to tick it off
- * on its left and its due date above. Below, where a conversation has its composer, a line for
- * a new task if the list allows it, and nothing if not. The bar's menu leads to the tasks
+ * on its left and its due date above. Below, where a conversation has its composer, a line that
+ * opens a new task if the list allows it, and nothing if not. The bar's menu leads to the tasks
  * already done and to the list's settings.
  */
 @Composable
@@ -335,14 +340,10 @@ fun TaskChatScreen(
     onOpen: (Long) -> Unit,
     /** Null where the tasks are done already and cannot be ticked. */
     onTick: ((Long) -> Unit)?,
-    composer: TaskComposerUi? = null,
-    draft: String = "",
-    onDraft: (String) -> Unit = {},
-    onPickDue: () -> Unit = {},
-    onClearDue: () -> Unit = {},
-    onCreate: (String) -> Unit = {},
+    /** Opens a new task; null where the list takes none. */
+    onNew: (() -> Unit)? = null,
     label: String? = null,
-    /** Why the last tick did not reach the server, where there is no composer to say so. */
+    /** Why the last tick did not reach the server. */
     notice: String? = null,
 ) {
     val list = rememberLazyListState()
@@ -360,12 +361,26 @@ fun TaskChatScreen(
                 }
             }
         }
-        if (composer != null) {
+        if (onNew != null) {
             HorizontalDividerMMD(thickness = 2.dp)
-            TaskComposer(composer, draft, onDraft, onPickDue, onClearDue, onCreate)
+            NewTaskLine(onNew)
         }
     }
 }
+
+/** Where a conversation has its composer: "New task" and a plus, both opening the new task. */
+@Composable
+private fun NewTaskLine(onNew: () -> Unit) {
+    val text = stringResource(R.string.task_new)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onNew).padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextMMD(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+        SquareButton(Icons.Plus, text, onNew)
+    }
+}
+
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -418,67 +433,206 @@ private fun TaskBox(task: TaskRowUi, onTick: ((Long) -> Unit)?) {
     }
 }
 
+/** A new task as it is being written: its title, and when it is due if it is. */
+data class TaskNewUi(
+    val title: String = "",
+    val due: Boolean = false,
+    /** Due on the day, at no particular time. */
+    val allDay: Boolean = false,
+    val day: LocalDate,
+    /** Minutes after midnight; unused for a task due all day. */
+    val minute: Int,
+    val busy: Boolean = false,
+    val error: String? = null,
+)
+
+/*
+ * The new task and its pickers are drawn as Mudita's Calendar draws a new event and its
+ * pickers. The Calendar sets its text larger than MMD does, in Lato: 18sp for days, 21sp for
+ * labels and fields, 25sp for a month, 52sp for the digits of a time. Its rules are dashed,
+ * 1dp high in dashes of 2dp.
+ */
 @Composable
-private fun TaskComposer(state: TaskComposerUi, draft: String, onDraft: (String) -> Unit, onPickDue: () -> Unit, onClearDue: () -> Unit, onCreate: (String) -> Unit) {
-    val create = { if (draft.isNotBlank() && !state.busy) onCreate(draft.trim()) }
-    state.error?.let { TextMMD(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold) }
-    if (state.due != null) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextMMD(
-                stringResource(R.string.task_due_on, state.due), Modifier.weight(1f).clickable(onClick = onPickDue),
-                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            BarAction(Icons.Close, stringResource(R.string.task_no_due), onClearDue)
-        }
+private fun calendarText(size: Int, line: Int, weight: FontWeight) =
+    MaterialTheme.typography.bodyLarge.copy(fontSize = size.sp, lineHeight = line.sp, fontWeight = weight)
+
+/** The Calendar's dashed rule, from [start] to the edge. */
+@Composable
+private fun CalendarRule(start: Dp = 0.dp) {
+    Canvas(Modifier.fillMaxWidth().padding(start = start).height(1.dp)) {
+        drawLine(
+            Color.Black, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = size.height,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())),
+        )
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarAction(Icons.Calendar, stringResource(R.string.task_set_due), onPickDue)
-        Box(Modifier.weight(1f).offset(x = (-10).dp), contentAlignment = Alignment.CenterStart) {
-            TextFieldMMD(
-                value = draft, onValueChange = onDraft, modifier = Modifier.fillMaxWidth(),
-                placeholder = { TextMMD(stringResource(R.string.task_new), style = MaterialTheme.typography.bodyLarge) },
-                textStyle = MaterialTheme.typography.bodyLarge,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { create() }),
-                maxLines = 3,
-                colors = TextFieldDefaultsMMD.colors(focusedIndicatorColor = Color.White, unfocusedIndicatorColor = Color.White),
+}
+
+/** A switch row of the Calendar's new event, as "All-day event": 80dp, the label in 21sp. */
+@Composable
+private fun CalendarSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(80.dp).clickable { onChange(!checked) }.padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextMMD(title, Modifier.weight(1f), style = calendarText(21, 23, FontWeight.Medium))
+        SwitchMMD(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/** A row of the Calendar's "From" and "To": a label 64dp wide, then its fields. */
+@Composable
+private fun CalendarFieldRow(label: String, fields: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextMMD(label, Modifier.width(64.dp), style = calendarText(21, 23, FontWeight.Medium), maxLines = 1)
+        Spacer(Modifier.width(6.dp))
+        fields()
+    }
+}
+
+/** A field that opens a picker: 64dp high, a 2dp frame rounded by 10dp, its text heavy. */
+@Composable
+private fun CalendarField(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier
+            .height(64.dp)
+            .border(2.dp, Color.Black, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        var size by remember(text) { mutableStateOf(21) }
+        TextMMD(
+            text, style = calendarText(size, size + 2, FontWeight.Black), maxLines = 1, softWrap = false,
+            onTextLayout = { if (it.hasVisualOverflow && size > 14) size-- },
+        )
+    }
+}
+
+/** "Mon, 22 Dec" as the device words a short date. */
+fun taskDayLabel(day: LocalDate, locale: Locale = Locale.getDefault()): String =
+    day.format(java.time.format.DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEdMMM"), locale))
+
+/**
+ * A new task, laid out as the Calendar's new event: the title, then whether it is due, whether
+ * all day, and the day and time, each in a frame that opens its picker; below, the button to add it.
+ */
+@Composable
+fun TaskNewScreen(
+    state: TaskNewUi,
+    onBack: () -> Unit,
+    onTitle: (String) -> Unit,
+    onDue: (Boolean) -> Unit,
+    onAllDay: (Boolean) -> Unit,
+    onPickDay: () -> Unit,
+    onPickTime: () -> Unit,
+    onCreate: () -> Unit,
+) {
+    val ready = state.title.isNotBlank() && !state.busy
+    Screen(stringResource(R.string.task_new), onBack, backIcon = Icons.Close) {
+        PagedColumn(Modifier.weight(1f).fillMaxWidth()) {
+            CalendarFieldRow(stringResource(R.string.task_title)) {
+                TitleField(state.title, onTitle, onCreate = { if (ready) onCreate() }, Modifier.weight(1f))
+            }
+            CalendarRule(16.dp)
+            CalendarSwitch(stringResource(R.string.task_due_date), state.due, onDue)
+            CalendarRule(16.dp)
+            if (state.due) {
+                CalendarSwitch(stringResource(R.string.task_all_day), state.allDay, onAllDay)
+                CalendarRule(16.dp)
+                CalendarFieldRow(stringResource(R.string.task_due_label)) {
+                    CalendarField(taskDayLabel(state.day), Modifier.weight(1f), onPickDay)
+                    if (!state.allDay) {
+                        Spacer(Modifier.width(12.dp))
+                        CalendarField(timeOfDayLabel(state.minute), onClick = onPickTime)
+                    }
+                }
+                CalendarRule(16.dp)
+            }
+            state.error?.let {
+                TextMMD(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+            }
+            PrimaryButton(
+                stringResource(if (state.busy) R.string.task_adding else R.string.task_take),
+                Modifier.fillMaxWidth().padding(16.dp), enabled = ready, onClick = onCreate,
             )
-        }
-        if (state.busy) {
-            TextMMD("…", Modifier.size(48.dp).wrapContentSize(), style = MaterialTheme.typography.titleLarge)
-        } else {
-            SquareButton(Icons.Send, stringResource(R.string.task_add), create)
         }
     }
 }
 
+/** The title, typed into a frame like the Calendar's fields. */
+@Composable
+private fun TitleField(value: String, onChange: (String) -> Unit, onCreate: () -> Unit, modifier: Modifier) {
+    val style = calendarText(21, 25, FontWeight.Medium)
+    BasicTextField(
+        value, onChange,
+        modifier.heightIn(min = 64.dp).border(2.dp, Color.Black, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+        textStyle = style,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onCreate() }),
+        maxLines = 4,
+        cursorBrush = SolidColor(Color.Black),
+        decorationBox = { inner ->
+            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) TextMMD(stringResource(R.string.task_title_hint), style = style, maxLines = 1)
+                inner()
+            }
+        },
+    )
+}
+
+/** A word in the bar that acts, as the Calendar's "Done". */
+@Composable
+private fun TextAction(text: String, onClick: () -> Unit) {
+    TextMMD(
+        text, Modifier.clickable(onClick = onClick).padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+    )
+}
+
 /**
- * When a new task is due, chosen as in Mudita's Calendar: a month at a time, the month and the
- * year each with arrows of their own, six weeks from Monday with today ringed in dots and the
- * chosen day filled. The arrows, a swipe or the volume keys turn the month. Below, the time,
- * set on a page of its own.
+ * The day a task is due, chosen as in the Calendar: a month at a time, the month and the year
+ * each between arrows of their own, six weeks from Monday under dashed rules, today ringed in
+ * dots and the chosen day filled. The arrows, a swipe or the volume keys turn the month.
  */
 @Composable
-fun TaskDueScreen(day: LocalDate, minute: Int?, onBack: () -> Unit, onChange: (LocalDate, Int?) -> Unit, onApply: () -> Unit, onTime: () -> Unit) {
+fun TaskDayScreen(day: LocalDate, onBack: () -> Unit, onDone: (LocalDate) -> Unit) {
+    var chosen by remember(day) { mutableStateOf(day) }
     var month by remember(day) { mutableStateOf(YearMonth.from(day)) }
     val locale = Locale.getDefault()
     PagedByKeys { forward -> month = month.plusMonths(if (forward) 1 else -1) }
-    Screen(stringResource(R.string.task_set_due), onBack, backIcon = Icons.Close, actions = { DoneAction(onApply) }) {
+    Screen(stringResource(R.string.task_due_label), onBack, backIcon = Icons.Close, actions = { TextAction(stringResource(R.string.task_apply)) { onDone(chosen) } }) {
         Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            MonthStepper(
-                month.month.getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, locale).replaceFirstChar { it.titlecase(locale) },
-                Modifier.weight(1f), onLess = { month = month.minusMonths(1) }, onMore = { month = month.plusMonths(1) },
-            )
-            // The year needs less room than in the Calendar's 126dp; "September" needs it more.
-            Spacer(Modifier.width(12.dp))
-            MonthStepper(month.year.toString(), Modifier.width(104.dp), onLess = { month = month.minusYears(1) }, onMore = { month = month.plusYears(1) })
+        val names = remember(locale) {
+            java.time.Month.entries.map { it.getDisplayName(java.time.format.TextStyle.FULL_STANDALONE, locale).replaceFirstChar { c -> c.titlecase(locale) } }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)) {
+            // The Calendar sets month and year in 25sp; where its longest month or the year would
+            // not fit between the arrows, both are set smaller, the same for every month.
+            val measurer = rememberTextMeasurer()
+            val full = calendarText(25, 28, FontWeight.Black)
+            val density = LocalDensity.current
+            // Each label has its stepper's width less two 28dp arrows and 6dp on either side.
+            val besideArrows = 28.dp * 2 + 12.dp
+            val monthRoom = maxWidth - YEAR_WIDTH - 20.dp - besideArrows
+            val size = remember(names, monthRoom, month.year) {
+                fun width(text: String) = measurer.measure(text, full, maxLines = 1, softWrap = false).size.width.toFloat()
+                val fits = with(density) {
+                    minOf(monthRoom.toPx() / names.maxOf(::width), (YEAR_WIDTH - besideArrows).toPx() / width(month.year.toString()))
+                }
+                if (fits >= 1f) 25f else maxOf(15f, kotlin.math.floor(25f * fits))
+            }
+            val style = full.copy(fontSize = size.sp, lineHeight = (size + 3).sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MonthStepper(names[month.monthValue - 1], style, Modifier.weight(1f), onLess = { month = month.minusMonths(1) }, onMore = { month = month.plusMonths(1) })
+                Spacer(Modifier.width(20.dp))
+                MonthStepper(month.year.toString(), style, Modifier.width(YEAR_WIDTH), onLess = { month = month.minusYears(1) }, onMore = { month = month.plusYears(1) })
+            }
         }
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
             for (i in 0 until 7) {
                 val name = java.time.DayOfWeek.of(i + 1).getDisplayName(java.time.format.TextStyle.SHORT, locale).removeSuffix(".")
-                TextMMD(name, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                TextMMD(name, Modifier.weight(1f), style = calendarText(18, 18, FontWeight.Medium), textAlign = TextAlign.Center)
             }
         }
         // Always six weeks, from the Monday on or before the first, as the Calendar shows them.
@@ -486,40 +640,29 @@ fun TaskDueScreen(day: LocalDate, minute: Int?, onBack: () -> Unit, onChange: (L
         val today = LocalDate.now()
         Column(Modifier.weight(1f).fillMaxWidth().swipeToTurn { forward -> month = month.plusMonths(if (forward) 1 else -1) }) {
             for (week in 0 until 6) {
-                if (week > 0) HorizontalDividerMMD()
+                if (week > 0) CalendarRule()
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     for (d in 0 until 7) {
                         val date = first.plusDays((week * 7 + d).toLong())
-                        DayCell(date, selected = date == day, today = date == today, Modifier.weight(1f)) { onChange(date, minute) }
+                        DayCell(date, selected = date == chosen, today = date == today, Modifier.weight(1f)) { chosen = date }
                     }
                 }
             }
         }
-        HorizontalDividerMMD()
-        ListRow(stringResource(R.string.task_time_of_day), minute?.let { timeOfDayLabel(it) } ?: stringResource(R.string.task_no_time), onClick = onTime) {
-            Icon(Icons.Chevron, null, Modifier.size(24.dp))
-        }
     }
 }
 
-/** "Done" in the bar, as the Calendar's pickers have it. */
-@Composable
-private fun DoneAction(onClick: () -> Unit) {
-    TextMMD(
-        stringResource(R.string.task_apply),
-        Modifier.clickable(onClick = onClick).padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-    )
-}
+/** The width of the year's stepper, as in the Calendar. */
+private val YEAR_WIDTH = 126.dp
 
 /** A month or a year between two arrows. */
 @Composable
-private fun MonthStepper(label: String, modifier: Modifier, onLess: () -> Unit, onMore: () -> Unit) {
+private fun MonthStepper(label: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier, onLess: () -> Unit, onMore: () -> Unit) {
     Row(modifier, horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         StepArrow(com.mudita.mmd.R.drawable.chevron_filled_left, stringResource(R.string.previous_page), onLess)
         TextMMD(
-            label, Modifier.weight(1f).padding(horizontal = 2.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1, softWrap = false,
+            label, Modifier.weight(1f).padding(horizontal = 6.dp), style = style,
+            textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
         )
         StepArrow(com.mudita.mmd.R.drawable.chevron_filled_right, stringResource(R.string.next_page), onMore)
     }
@@ -527,9 +670,8 @@ private fun MonthStepper(label: String, modifier: Modifier, onLess: () -> Unit, 
 
 @Composable
 private fun StepArrow(icon: Int, description: String, onClick: () -> Unit) {
-    // As narrow as the arrow, as in the Calendar, so that a long month's name fits between two.
     Box(Modifier.size(28.dp, 48.dp).clickable(onClick = onClick).semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(icon), null, Modifier.size(28.dp))
+        Image(painterResource(icon), null, Modifier.size(28.dp))
     }
 }
 
@@ -561,29 +703,85 @@ private fun DayCell(date: LocalDate, selected: Boolean, today: Boolean, modifier
             contentAlignment = Alignment.Center,
         ) {
             TextMMD(
-                date.dayOfMonth.toString(), style = MaterialTheme.typography.labelSmall,
-                color = if (selected) Color.White else Color.Black, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                date.dayOfMonth.toString(), style = calendarText(18, 18, FontWeight.Medium),
+                color = if (selected) Color.White else Color.Black, textAlign = TextAlign.Center,
             )
         }
     }
 }
 
-/** The time a new task is due, an hour or five minutes at a time; or none, for the whole day. */
+/** Minutes the arrows move a time by, as in the Calendar. */
+private const val MINUTE_STEP = 15
+
+/**
+ * The time a task is due, set as in the Calendar: the hour and the minutes each in a frame of
+ * their own, an arrow above to raise it and one below to lower it, or typed in.
+ */
 @Composable
-fun TaskTimeScreen(minute: Int?, onBack: () -> Unit, onNone: () -> Unit, onDone: (Int) -> Unit) {
-    var at by remember { mutableStateOf(minute ?: 9 * 60) }
-    Screen(stringResource(R.string.task_time_of_day), onBack, backIcon = Icons.Close, actions = { DoneAction { onDone(at) } }) {
-        PagedColumn(Modifier.weight(1f).fillMaxWidth()) {
-            TextMMD(
-                timeOfDayLabel(at), Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-            Stepper(stringResource(R.string.task_hour), onLess = { at = Math.floorMod(at - 60, 24 * 60) }, onMore = { at = (at + 60) % (24 * 60) })
-            Stepper(stringResource(R.string.task_minute), onLess = { at = Math.floorMod(at - 5, 24 * 60) }, onMore = { at = (at + 5) % (24 * 60) })
-            Spacer(Modifier.height(8.dp))
-            ListRow(stringResource(R.string.task_no_time), onClick = onNone)
+fun TaskTimeScreen(minute: Int, onBack: () -> Unit, onDone: (Int) -> Unit) {
+    var at by remember { mutableStateOf(minute) }
+    val day = 24 * 60
+    Screen(stringResource(R.string.task_set_time), onBack, backIcon = Icons.Close, actions = { TextAction(stringResource(R.string.task_apply)) { onDone(at) } }) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(40.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TimeColumn(
+                    at / 60, 23, stringResource(R.string.task_hour),
+                    onUp = { at = (at + 60) % day }, onDown = { at = Math.floorMod(at - 60, day) },
+                    onTyped = { at = it * 60 + at % 60 },
+                )
+                TextMMD(
+                    ":", Modifier.padding(horizontal = 6.6.dp),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 46.7.sp, lineHeight = 46.7.sp, fontWeight = FontWeight.Normal),
+                )
+                TimeColumn(
+                    at % 60, 59, stringResource(R.string.task_minute),
+                    onUp = { at = Math.floorMod((at / MINUTE_STEP + 1) * MINUTE_STEP, day) },
+                    onDown = { at = Math.floorMod(((at + MINUTE_STEP - 1) / MINUTE_STEP - 1) * MINUTE_STEP, day) },
+                    onTyped = { at = at / 60 * 60 + it },
+                )
+            }
         }
+    }
+}
+
+/** One part of a time: an arrow up, the number in a 96 by 80dp frame, an arrow down. */
+@Composable
+private fun TimeColumn(value: Int, max: Int, description: String, onUp: () -> Unit, onDown: () -> Unit, onTyped: (Int) -> Unit) {
+    val shown = "%02d".format(value)
+    var typed by remember { mutableStateOf<String?>(null) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        TimeArrow(com.mudita.mmd.R.drawable.chevron_filled_up, "$description +", onUp)
+        BasicTextField(
+            typed ?: shown,
+            { text ->
+                val digits = text.filter(Char::isDigit).takeLast(2)
+                typed = digits
+                digits.toIntOrNull()?.takeIf { it <= max }?.let(onTyped)
+            },
+            Modifier
+                .size(96.dp, 80.dp)
+                .border(2.dp, Color.Black, RoundedCornerShape(16.dp))
+                .padding(vertical = 6.7.dp)
+                .onFocusChanged { if (!it.isFocused) typed = null }
+                .semantics { contentDescription = description },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 52.sp, lineHeight = 60.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            singleLine = true,
+            cursorBrush = SolidColor(Color.Black),
+            decorationBox = { inner -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { inner() } },
+        )
+        TimeArrow(com.mudita.mmd.R.drawable.chevron_filled_down, "$description −", onDown)
+    }
+}
+
+@Composable
+private fun TimeArrow(icon: Int, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.clickable(onClick = onClick).semantics { contentDescription = description }.padding(horizontal = 25.15.dp, vertical = 21.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(painterResource(icon), null, Modifier.size(37.dp))
     }
 }
 
