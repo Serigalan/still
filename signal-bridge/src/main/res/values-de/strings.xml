@@ -4,7 +4,8 @@
     <string name="channel_ongoing_calls">Laufende Anrufe</string>
     <string name="channel_connection">Verbindung</string>
     <string name="channel_connection_description">Wird angezeigt, solange Sotto mit Signal verbunden ist</string>
-    <string name="channel_messages">Nachrichten</string>
+    <string name="channel_private_messages">Private Nachrichten</string>
+    <string name="channel_group_messages">Gruppennachrichten</string>
     <string name="incoming_call">Eingehender Anruf</string>
     <string name="ongoing_call">Laufender Anruf</string>
     <string name="call_calling">Anrufen…</string>

@@ -254,7 +254,7 @@ internal class Calls(
     private val groupPeekCache = HashMap<Long, GroupCallPeek>()
     private val displayNameCache = HashMap<String, String>()
     private var state = CallState()
-    private var ringtone: CallRingtones.Handle? = null
+    private var ringing: Alerts.Handle? = null
     private var ringback: ToneGenerator? = null
 
     private fun isBusy(): Boolean = peer != null || activeGroupCall != null || pendingGroupRing != null
@@ -1450,7 +1450,7 @@ internal class Calls(
         executor.execute {
             when (event) {
                 CallManager.CallEvent.LOCAL_RINGING -> {
-                    if (!settings().callNotifications) {
+                    if (!settings().notifies(AlertKind.Calls)) {
                         // Calls are off: no ringing and no call screen. The call is left to ring out,
                         // so the caller's other devices and our own still ring; see onCallEnded.
                         Log.i(TAG, "Calls are off; leaving the call unanswered")
@@ -1458,8 +1458,8 @@ internal class Calls(
                         return@execute
                     }
                     update { CallState(CallPhase.Incoming, CallKind.Direct, current.threadId, name = current.name) }
-                    startRinging()
-                    Notifier.incomingCall(context, current.threadId, current.name)
+                    startRinging(AlertKind.Calls)
+                    Notifier.incomingCall(context, current.threadId, shownName(AlertKind.Calls, current.name))
                 }
                 CallManager.CallEvent.REMOTE_RINGING -> {
                     update { it.copy(phase = CallPhase.Ringing) }
@@ -1494,8 +1494,9 @@ internal class Calls(
             val quiet = unanswered
             unanswered = null
             // Given up by the caller or by time: missed. Taken or declined on another device: not.
-            if (quiet != null && quiet === remote && reason in MISSED && settings().notifications) {
-                Notifier.missedCall(context, quiet.threadId, quiet.name)
+            // It is told like a message from them.
+            if (quiet != null && quiet === remote && reason in MISSED && settings().notifies(AlertKind.Messages)) {
+                Notifier.missedCall(context, quiet.threadId, shownName(AlertKind.Calls, quiet.name))
             }
             ended()
         }
@@ -1648,7 +1649,7 @@ internal class Calls(
                 CallManager.RingUpdate.REQUESTED -> {
                     val info = try { core.groupCallPeerForGroupId(gidCopy) } catch (_: Throwable) { null }
                     if (info == null || info.blocked) return@execute
-                    if (!settings().callNotifications) {
+                    if (!settings().notifies(AlertKind.GroupCalls)) {
                         // Calls are off: no ringing. The chat still shows that a call is on.
                         Log.i(TAG, "Calls are off; not ringing for the group call")
                         peekGroupCall(info.threadId)
@@ -1664,8 +1665,8 @@ internal class Calls(
                     }
                     pendingGroupRing = IncomingGroupRing(gidCopy, ringId, info.threadId, info.name)
                     update { CallState(CallPhase.Incoming, CallKind.Group, info.threadId, name = info.name) }
-                    startRinging()
-                    Notifier.incomingCall(context, info.threadId, info.name)
+                    startRinging(AlertKind.GroupCalls)
+                    Notifier.incomingCall(context, info.threadId, shownName(AlertKind.GroupCalls, info.name))
                     peekGroupCall(info.threadId)
                 }
                 CallManager.RingUpdate.EXPIRED_REQUEST,
@@ -1685,10 +1686,13 @@ internal class Calls(
         }
     }
 
-    private fun startRinging() {
-        if (ringtone != null) return
-        ringtone = CallRingtones.play(context, looping = true)
+    private fun startRinging(kind: AlertKind) {
+        if (ringing != null) return
+        ringing = Alerts.ring(context, kind)
     }
+
+    /** The name as a notification may show it: empty where it is to stay hidden. */
+    private fun shownName(kind: AlertKind, name: String) = if (settings().shows(kind) == Preview.Nothing) "" else name
 
     private fun startRingback() {
         if (ringback != null) return
@@ -1702,8 +1706,8 @@ internal class Calls(
     }
 
     private fun stopRinging() {
-        try { ringtone?.stop() } catch (_: Throwable) { }
-        ringtone = null
+        ringing?.stop()
+        ringing = null
         try { ringback?.stopTone() } catch (_: Throwable) { }
         try { ringback?.release() } catch (_: Throwable) { }
         ringback = null

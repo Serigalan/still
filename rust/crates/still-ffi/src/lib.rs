@@ -126,7 +126,11 @@ pub struct FfiSettings {
     pub enter_sends: bool,
     pub large_text: bool,
     pub group_notifications: bool,
+    pub group_preview: i32,
     pub call_notifications: bool,
+    pub call_preview: i32,
+    pub group_call_notifications: bool,
+    pub group_call_preview: i32,
     pub block_unknown: bool,
 }
 
@@ -1023,7 +1027,11 @@ impl StillCore {
             enter_sends: s.enter_sends,
             large_text: s.large_text,
             group_notifications: s.group_notifications,
+            group_preview: s.group_preview,
             call_notifications: s.call_notifications,
+            call_preview: s.call_preview,
+            group_call_notifications: s.group_call_notifications,
+            group_call_preview: s.group_call_preview,
             block_unknown: s.block_unknown,
         })
     }
@@ -1038,7 +1046,11 @@ impl StillCore {
                 enter_sends: settings.enter_sends,
                 large_text: settings.large_text,
                 group_notifications: settings.group_notifications,
+                group_preview: settings.group_preview,
                 call_notifications: settings.call_notifications,
+                call_preview: settings.call_preview,
+                group_call_notifications: settings.group_call_notifications,
+                group_call_preview: settings.group_call_preview,
                 block_unknown: settings.block_unknown,
             })
             .map_err(to_ffi_err)

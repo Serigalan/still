@@ -100,6 +100,7 @@ import com.kongeskog.still.ui.DeviceRow
 import com.kongeskog.still.ui.ScanQrScreen
 import com.kongeskog.still.ui.DetailsScreen
 import com.kongeskog.still.ui.DetailsUi
+import com.kongeskog.still.ui.TIMER_DEFAULT
 import com.kongeskog.still.ui.TimerScreen
 import com.kongeskog.still.ui.RenameScreen
 import com.kongeskog.still.ui.ActiveCallBar
@@ -126,7 +127,21 @@ import com.kongeskog.still.bridge.CallLinkDeleteResult
 import com.kongeskog.still.bridge.CallLinkReadResult
 import com.kongeskog.still.bridge.CallLinks
 import com.kongeskog.still.bridge.CallPhase
-import com.kongeskog.still.bridge.CallRingtones
+import com.kongeskog.still.bridge.Alert
+import com.kongeskog.still.bridge.AlertKind
+import com.kongeskog.still.bridge.AlertSound
+import com.kongeskog.still.bridge.Alerts
+import com.kongeskog.still.bridge.VibrationPattern
+import com.kongeskog.still.bridge.VibrationStrength
+import com.kongeskog.still.ui.ContentUi
+import com.kongeskog.still.ui.NotificationScreen
+import com.kongeskog.still.ui.NotifyActions
+import com.kongeskog.still.ui.NotifyKind
+import com.kongeskog.still.ui.NotifyPage
+import com.kongeskog.still.ui.NotifyUi
+import com.kongeskog.still.ui.PatternUi
+import com.kongeskog.still.ui.SoundUi
+import com.kongeskog.still.ui.StrengthUi
 import com.kongeskog.still.ui.RingtoneOption
 import com.kongeskog.still.ui.ConfirmScreen
 import com.kongeskog.still.ui.LinkConfirmScreen
@@ -311,6 +326,7 @@ private sealed interface Nav {
     data object ProfileAbout : Nav
     data object Username : Nav
     data class BackupSettings(val page: BackupPage) : Nav
+    data class Notifications(val page: NotifyPage, val kind: NotifyKind = NotifyKind.Messages) : Nav
     data object Restore : Nav
     data class TaskSettings(val page: com.kongeskog.still.ui.TaskPage) : Nav
     data class TaskChat(val id: Long) : Nav
@@ -616,8 +632,6 @@ class MainActivity : ComponentActivity() {
         val stack = remember { mutableStateListOf<Nav>(Nav.Threads) }
         val push = { nav: Nav -> stack.add(nav); Unit }
         val pop = { if (stack.size > 1) stack.removeAt(stack.lastIndex); Unit }
-        // Between two pages that lead to each other: back to the one it was opened from.
-        val go = { nav: Nav -> if (stack.getOrNull(stack.lastIndex - 1) == nav) pop() else push(nav) }
         val top = stack.last()
         // Asked for on the welcome screen: the backup is read once Still is linked.
         LaunchedEffect(Unit) { if (Backups.takeRestoreAfterLink(this@MainActivity)) push(Nav.Restore) }
@@ -757,11 +771,13 @@ class MainActivity : ComponentActivity() {
             val ringingLocked = remember(call.phase == CallPhase.Incoming) {
                 call.phase == CallPhase.Incoming && getSystemService(KeyguardManager::class.java).isKeyguardLocked
             }
+            // Who calls stays hidden on the locked phone too, if the notification is not to show it.
+            val nameHidden = ringingLocked && settings.shows(if (call.kind == CallKind.Group) AlertKind.GroupCalls else AlertKind.Calls) == Preview.Nothing
             val minimize: (() -> Unit)? = if (call.phase == CallPhase.Incoming) null else ({ callMinimized = true; pickingAudio = false })
             BackHandler { minimize?.invoke() }
             CallScreen(
                 CallUi(
-                    name = call.name,
+                    name = if (nameHidden) getString(UiR.string.signal_call) else call.name,
                     status = callStatus,
                     incoming = call.phase == CallPhase.Incoming,
                     muted = call.muted,
@@ -1067,7 +1083,6 @@ class MainActivity : ComponentActivity() {
                 onMember = { id, name -> push(Nav.Member(top.thread, id, name)) },
                 onSafetyNumber = { push(Nav.Safety(top.thread)) },
                 onAddMember = { push(Nav.AddMember(top.thread)) },
-                onSendFile = { pickFile(top.thread, onPicked = pop) },
                 onDescription = { push(Nav.Description(top.thread)) },
                 onGroupLink = { push(Nav.GroupLink(top.thread)) },
                 onPending = { push(Nav.Pending(top.thread)) },
@@ -1092,6 +1107,7 @@ class MainActivity : ComponentActivity() {
                     } else null,
                 )
             }
+            is Nav.Notifications -> NotificationPages(client, top.page, top.kind, settings, onBack = pop, onOpen = { page, kind -> push(Nav.Notifications(page, kind)) })
             is Nav.BackupSettings -> BackupPages(client, top.page, onBack = pop, onOpen = { push(Nav.BackupSettings(it)) }, onRestore = { push(Nav.Restore) })
             Nav.Restore -> RestorePage(client, onBack = pop, onDone = { stack.clear(); stack.add(Nav.Threads) })
             is Nav.TaskSettings -> TaskSettingsPages(
@@ -1315,7 +1331,6 @@ class MainActivity : ComponentActivity() {
                 onFind = { mode -> push(Nav.Find(mode, "")) },
                 onNewGroup = { push(Nav.NewGroup) },
                 onCallLink = { push(Nav.CreateCallLink) },
-                onCallLinks = { push(Nav.CallLinks) },
             )
             Nav.Contacts -> {
                 val contacts by remember { client.contacts() }.collectAsState(lastContacts)
@@ -1337,6 +1352,8 @@ class MainActivity : ComponentActivity() {
             is Nav.Settings -> SettingsPages(
                 client, top.page, settings, onBack = pop, onOpen = { push(Nav.Settings(it)) },
                 onProfile = { push(Nav.Profile) },
+                onNotifications = { push(Nav.Notifications(NotifyPage.Main)) },
+                onCallLinks = { push(Nav.CallLinks) },
                 onBackups = { push(Nav.BackupSettings(BackupPage.Main)) },
                 onTasks = { push(Nav.TaskSettings(com.kongeskog.still.ui.TaskPage.Main)) },
                 onChecks = { push(Nav.Checks) }, onRelink = { push(Nav.Relink) }, onMakeMain = { push(Nav.MakeMain) },
@@ -1459,7 +1476,7 @@ class MainActivity : ComponentActivity() {
                 CallLinksScreen(
                     links = items,
                     onBack = pop,
-                    onCreate = { go(Nav.CreateCallLink) },
+                    onCreate = { push(Nav.CreateCallLink) },
                     onOpenLink = { push(Nav.OpenCallLink) },
                     onSelect = { push(Nav.CallLinkDetails(it)) },
                 )
@@ -1467,13 +1484,15 @@ class MainActivity : ComponentActivity() {
             Nav.CreateCallLink -> {
                 var busy by remember { mutableStateOf(false) }
                 var error by remember { mutableStateOf<String?>(null) }
-                CreateCallLinkScreen(busy, error, onBack = pop, onLinks = { go(Nav.CallLinks) }) { name, requireApproval ->
+                CreateCallLinkScreen(busy, error, onBack = pop) { name, requireApproval ->
                     busy = true
                     error = null
                     scope.launch {
                         when (val res = client.createCallLink(name, requireApproval)) {
                             is CallLinkCreateResult.Created -> {
-                                stack.clear(); stack.addAll(listOf(Nav.Threads, Nav.CallLinkDetails(res.link.roomId)))
+                                // Back leads to the list of links if it was created from there, else to the conversations.
+                                while (stack.size > 1 && stack.last() != Nav.CallLinks) stack.removeAt(stack.lastIndex)
+                                push(Nav.CallLinkDetails(res.link.roomId))
                             }
                             is CallLinkCreateResult.Failed -> {
                                 busy = false
@@ -2517,7 +2536,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun DetailsPage(client: SignalClient, id: Long, onBack: () -> Unit, onTimer: () -> Unit, onRename: () -> Unit, onMember: (Long, String) -> Unit, onCleared: () -> Unit,
-        onSafetyNumber: () -> Unit, onAddMember: () -> Unit, onSendFile: () -> Unit,
+        onSafetyNumber: () -> Unit, onAddMember: () -> Unit,
         onDescription: () -> Unit, onGroupLink: () -> Unit, onPending: () -> Unit,
     ) {
         val thread by remember(id) { client.thread(id) }.collectAsState(null)
@@ -2528,6 +2547,8 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(id, group) { members = client.groupMembers(id).map { ContactItem(it.id, it.name, null) } }
         // Requests to join reach Still only when the group is read, so it is read on opening.
         LaunchedEffect(id) { if (thread?.isGroup != false) client.refreshGroup(id) }
+        // Turned off and on again, messages stay as long as before.
+        var lastTimer by remember(id) { mutableIntStateOf(TIMER_DEFAULT) }
         val current = thread ?: return
         val info = group
         DetailsScreen(
@@ -2535,7 +2556,7 @@ class MainActivity : ComponentActivity() {
                 title = current.title,
                 label = if (current.isGroup) getString(R.string.group_members, members.size) else "Signal",
                 isGroup = current.isGroup,
-                timer = duration(current.expireTimer),
+                timer = current.expireTimer.takeIf { it > 0 }?.let(::duration),
                 canEdit = !current.isGroup || current.canEdit,
                 muted = current.muted, pinned = current.pinned, blocked = current.blocked, archived = current.archived,
                 canLeave = current.isGroup && members.isNotEmpty() && info?.standing != GroupStanding.Gone,
@@ -2549,12 +2570,15 @@ class MainActivity : ComponentActivity() {
                 admins = info?.admins.orEmpty(),
             ),
             onBack = onBack, onTimer = onTimer, onRename = onRename,
+            onTimerOn = { on ->
+                if (!on) lastTimer = current.expireTimer
+                client.setTimer(id, if (on) lastTimer else 0)
+            },
             onMember = { memberId -> onMember(memberId, members.firstOrNull { it.id == memberId }?.name.orEmpty()) },
             onPin = { client.setPinned(id, it) },
             onBlock = { client.setBlocked(id, it) },
             onArchive = { client.setArchived(id, it) },
             onSafetyNumber = onSafetyNumber, onAddMember = onAddMember,
-            onSendFile = onSendFile,
             onLeave = { client.leaveGroup(id); onBack() },
             onDescription = onDescription,
             onAnnouncementsOnly = { client.setAnnouncementsOnly(id, it) },
@@ -2566,11 +2590,64 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun NotificationPages(
+        client: SignalClient, page: NotifyPage, kind: NotifyKind, settings: Settings, onBack: () -> Unit, onOpen: (NotifyPage, NotifyKind) -> Unit,
+    ) {
+        // The enums of the screens and of the bridge have the same entries in the same order.
+        fun alertKind(k: NotifyKind) = AlertKind.entries[k.ordinal]
+        var alerts by remember { mutableStateOf(NotifyKind.entries.associateWith { Alerts.current(this, alertKind(it)) }) }
+        var trying by remember { mutableStateOf<Alerts.Handle?>(null) }
+        // What is tried out ends with the page.
+        DisposableEffect(page, kind) { onDispose { trying?.stop(); trying = null } }
+        val sounds by produceState(emptyList<RingtoneOption>(), page, kind) {
+            value = if (page != NotifyPage.Sound) emptyList() else withContext(Dispatchers.IO) {
+                Alerts.builtIn(this@MainActivity, alertKind(kind)).map { RingtoneOption(it.title, it.uri) }
+            }
+        }
+        fun change(k: NotifyKind, attempt: (AlertKind) -> Alerts.Handle, to: Alert.() -> Alert) {
+            val next = alerts.getValue(k).to()
+            Alerts.save(this, alertKind(k), next)
+            alerts = alerts + (k to next)
+            trying?.stop()
+            trying = attempt(alertKind(k))
+        }
+        val actions = object : NotifyActions {
+            override fun turn(kind: NotifyKind, on: Boolean) = client.update { it.withNotifies(alertKind(kind), on) }
+            override fun content(kind: NotifyKind, content: ContentUi) = client.update { it.withShows(alertKind(kind), Preview.entries[content.ordinal]) }
+            override fun sound(kind: NotifyKind, sound: SoundUi) = change(kind, { Alerts.trySound(this@MainActivity, it) }) {
+                val uri = sound.uri
+                copy(sound = if (sound.silent) AlertSound.Silent else if (uri == null) AlertSound.Default else AlertSound.BuiltIn(uri, sound.title))
+            }
+            override fun strength(kind: NotifyKind, strength: StrengthUi) =
+                change(kind, { Alerts.tryVibration(this@MainActivity, it) }) { copy(strength = VibrationStrength.entries[strength.ordinal]) }
+            override fun pattern(kind: NotifyKind, pattern: PatternUi) =
+                change(kind, { Alerts.tryVibration(this@MainActivity, it) }) { copy(pattern = VibrationPattern.entries[pattern.ordinal]) }
+        }
+        val state = NotifyKind.entries.associateWith { k ->
+            val alert = alerts.getValue(k)
+            NotifyUi(
+                on = settings.notifies(alertKind(k)),
+                sound = when (val s = alert.sound) {
+                    AlertSound.Default -> SoundUi()
+                    AlertSound.Silent -> SoundUi(silent = true)
+                    is AlertSound.BuiltIn -> SoundUi(s.title, s.uri)
+                },
+                strength = StrengthUi.entries[alert.strength.ordinal],
+                pattern = PatternUi.entries[alert.pattern.ordinal],
+                content = ContentUi.entries[settings.shows(alertKind(k)).ordinal],
+            )
+        }
+        NotificationScreen(page, kind, state, sounds, actions, onBack, onOpen)
+    }
+
+    @Composable
     private fun SettingsPages(
         client: SignalClient, page: SettingsPage, settings: Settings,
         onBack: () -> Unit, onOpen: (SettingsPage) -> Unit, onChecks: () -> Unit, onRelink: () -> Unit, onMakeMain: () -> Unit,
         onScan: () -> Unit, devicesVersion: Int, linkOutcome: String?,
         onProfile: () -> Unit = {},
+        onNotifications: () -> Unit = {},
+        onCallLinks: () -> Unit = {},
         onBackups: () -> Unit = {},
         onTasks: () -> Unit = {},
     ) {
@@ -2584,36 +2661,6 @@ class MainActivity : ComponentActivity() {
         var deviceBusy by remember { mutableStateOf(false) }
         var devicesRefreshing by remember { mutableStateOf(false) }
         var devicesUpdatedAt by remember { mutableStateOf<String?>(null) }
-        var ringtoneSel by remember { mutableStateOf(CallRingtones.current(this@MainActivity)) }
-        var systemRingtones by remember { mutableStateOf<List<RingtoneOption>>(emptyList()) }
-        var ringtonePreview by remember { mutableStateOf<CallRingtones.Handle?>(null) }
-
-        fun stopRingtonePreview() {
-            ringtonePreview?.stop()
-            ringtonePreview = null
-        }
-
-        fun playRingtonePreview() {
-            stopRingtonePreview()
-            ringtonePreview = CallRingtones.play(this@MainActivity, looping = false)
-        }
-
-        DisposableEffect(page) {
-            if (page != SettingsPage.Ringtone) stopRingtonePreview()
-            onDispose { stopRingtonePreview() }
-        }
-
-        LaunchedEffect(page) {
-            if (page == SettingsPage.Ringtone) {
-                ringtoneSel = CallRingtones.current(this@MainActivity)
-                if (systemRingtones.isEmpty()) {
-                    systemRingtones = withContext(Dispatchers.IO) {
-                        CallRingtones.systemRingtones(this@MainActivity)
-                            .map { RingtoneOption(it.title, it.uri) }
-                    }
-                }
-            }
-        }
 
         fun refreshDevices() {
             if (devicesRefreshing) return
@@ -2645,27 +2692,8 @@ class MainActivity : ComponentActivity() {
         val actions = object : SettingsActions {
             override fun readReceipts(on: Boolean) = client.update { it.copy(readReceipts = on) }
             override fun typingIndicators(on: Boolean) = client.update { it.copy(typingIndicators = on) }
-            override fun notifications(on: Boolean) = client.update { it.copy(notifications = on) }
-            override fun preview(choice: Int) = client.update { it.copy(preview = Preview.entries[choice]) }
-            override fun ringtoneDefault() {
-                CallRingtones.selectDefault(this@MainActivity)
-                ringtoneSel = CallRingtones.current(this@MainActivity)
-                playRingtonePreview()
-            }
-            override fun ringtoneSilent() {
-                CallRingtones.selectSilent(this@MainActivity)
-                ringtoneSel = CallRingtones.current(this@MainActivity)
-                stopRingtonePreview()
-            }
-            override fun ringtoneSystem(uri: String, title: String) {
-                CallRingtones.selectSystem(this@MainActivity, uri, title)
-                ringtoneSel = CallRingtones.current(this@MainActivity)
-                playRingtonePreview()
-            }
             override fun enterSends(on: Boolean) = client.update { it.copy(enterSends = on) }
             override fun largeText(on: Boolean) = client.update { it.copy(largeText = on) }
-            override fun groupNotifications(on: Boolean) = client.update { it.copy(groupNotifications = on) }
-            override fun callNotifications(on: Boolean) = client.update { it.copy(callNotifications = on) }
             override fun blockUnknown(on: Boolean) = client.update { it.copy(blockUnknown = on) }
             override fun volumeKeys(keys: VolumeKeys) = setVolumeKeys(keys)
             override fun unreadButton(on: Boolean) = keepUnread(UNREAD_BUTTON, unreadButton, on)
@@ -2679,6 +2707,8 @@ class MainActivity : ComponentActivity() {
             override fun scanDevice() = onScan()
             override fun refreshDevices() = refreshDevices()
             override fun profile() = onProfile()
+            override fun notifications() = onNotifications()
+            override fun callLinks() = onCallLinks()
             override fun backups() = onBackups()
             override fun tasks() = onTasks()
             override fun removeDevice(id: Int) {
@@ -2705,18 +2735,8 @@ class MainActivity : ComponentActivity() {
                 devicesRefreshing = devicesRefreshing, devicesUpdatedAt = devicesUpdatedAt,
                 version = versionName,
                 readReceipts = settings.readReceipts, typingIndicators = settings.typingIndicators,
-                notifications = settings.notifications, preview = settings.preview.ordinal,
-                groupNotifications = settings.groupNotifications, callNotifications = settings.callNotifications,
                 blockUnknown = settings.blockUnknown,
                 tasks = tasksOn,
-                ringtoneLabel = when (ringtoneSel.mode) {
-                    CallRingtones.MODE_SILENT -> getString(com.kongeskog.still.ui.R.string.silent)
-                    CallRingtones.MODE_SYSTEM -> ringtoneSel.label ?: getString(com.kongeskog.still.ui.R.string.system_default)
-                    else -> getString(com.kongeskog.still.ui.R.string.system_default)
-                },
-                ringtoneMode = ringtoneSel.mode,
-                ringtoneUri = ringtoneSel.uri,
-                systemRingtones = systemRingtones,
                 enterSends = settings.enterSends, largeText = settings.largeText,
                 volumeKeys = volumeKeys.value,
                 unreadButton = unreadButton.value, unreadByScrolling = unreadByScrolling.value,

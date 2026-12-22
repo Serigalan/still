@@ -74,23 +74,16 @@ class DemoActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val screen = intent.getStringExtra("screen") ?: "list"
         val people = listOf("Ada Lovelace", "Grace Hopper", "Katherine Johnson", "Margaret Hamilton").mapIndexed { i, n -> ContactItem(i.toLong(), n, "+1 555 010$i") }
-        val settings = SettingsUi(number = "+1 555 0100", device = "Main device", connection = "Connected", version = "0.1.0", isMain = true, updateDue = false, librariesUpdated = "2026-11-21", readReceipts = true, typingIndicators = true, notifications = true, preview = 0, enterSends = false, largeText = false)
+        val settings = SettingsUi(number = "+1 555 0100", device = "Main device", connection = "Connected", version = "0.1.0", isMain = true, updateDue = false, librariesUpdated = "2026-11-21", readReceipts = true, typingIndicators = true, enterSends = false, largeText = false)
         val none = object : SettingsActions {
             override fun readReceipts(on: Boolean) = Unit
             override fun typingIndicators(on: Boolean) = Unit
-            override fun notifications(on: Boolean) = Unit
-            override fun preview(choice: Int) = Unit
-            override fun ringtoneDefault() = Unit
-            override fun ringtoneSilent() = Unit
-            override fun ringtoneSystem(uri: String, title: String) = Unit
             override fun enterSends(on: Boolean) = Unit
             override fun largeText(on: Boolean) = Unit
             override fun volumeKeys(keys: VolumeKeys) = Unit
             override fun unreadButton(on: Boolean) = Unit
             override fun unreadByScrolling(on: Boolean) = Unit
             override fun accessibilitySettings() = Unit
-            override fun groupNotifications(on: Boolean) = Unit
-            override fun callNotifications(on: Boolean) = Unit
             override fun blockUnknown(on: Boolean) = Unit
             override fun checks() = Unit
             override fun transferHistory() = Unit
@@ -157,7 +150,7 @@ class DemoActivity : ComponentActivity() {
                     "newpoll" -> NewPollScreen({}) { _, _, _ -> }
                     "details" -> DetailsScreen(DetailsUi(title = "Book club", label = "Group · 4 members", isGroup = true, timer = "1 wk", canEdit = true, muted = false, pinned = true, canLeave = true, members = people), {}, {}, {}, {}, {}, {})
                     "timer" -> TimerScreen(604800, { if (it == 0) "Off" else "$it s" }, {}, {})
-                    "create" -> CreateScreen({}, {}, {}, {}, {}, {})
+                    "create" -> CreateScreen({}, {}, {}, {}, {})
                     "contacts" -> ContactsScreen(people, {}, onFind = { _, _ -> }) {}
                     "newgroup" -> NewGroupScreen(people, false, {}) { _, _ -> }
                     "chat-group-call" -> ConversationScreen(

@@ -50,7 +50,9 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
 - New conversations by phone number or username, also with people not in your contacts
 - Message requests: someone unknown who writes first is accepted, blocked or deleted, and
   learns nothing until accepted; or block unknown people altogether
-- Notifications, typing indicators, read receipts
+- Notifications for messages and calls, from one person and in groups, each with a switch, a
+  sound, a vibration and a content of its own
+- Typing indicators, read receipts
 - Mute, pin, archive, mark unread, block, safety numbers, search; a long press on a
   conversation offers the most common of these
 - The unread conversations on a page of their own: scroll up from the top of the list to open

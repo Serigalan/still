@@ -88,18 +88,53 @@ data class Contact(val id: Long, val name: String, val number: String?)
 data class Settings(
     val readReceipts: Boolean = true,
     val typingIndicators: Boolean = true,
+    /** Messages from one person notify. */
     val notifications: Boolean = true,
-    /** What a notification shows. */
+    /** What such a notification shows. */
     val preview: Preview = Preview.NameAndMessage,
     val enterSends: Boolean = false,
     val largeText: Boolean = false,
-    /** Messages in groups notify; chats with one person follow [notifications]. */
+    /** Messages in groups notify. */
     val groupNotifications: Boolean = true,
-    /** Incoming calls ring. Off, a call goes unanswered and is only reported as missed. */
+    val groupPreview: Preview = Preview.NameAndMessage,
+    /** Calls from one person ring. Off, a call goes unanswered and is only reported as missed. */
     val callNotifications: Boolean = true,
+    /** Whether a call shows who calls; it has no message, so [Preview.NameOnly] is the most. */
+    val callPreview: Preview = Preview.NameOnly,
+    /** Calls in groups ring. */
+    val groupCallNotifications: Boolean = true,
+    val groupCallPreview: Preview = Preview.NameOnly,
     /** Messages and calls from people neither among the contacts nor accepted are dropped unseen. */
     val blockUnknown: Boolean = false,
-)
+) {
+    fun notifies(kind: AlertKind): Boolean = when (kind) {
+        AlertKind.Messages -> notifications
+        AlertKind.GroupMessages -> groupNotifications
+        AlertKind.Calls -> callNotifications
+        AlertKind.GroupCalls -> groupCallNotifications
+    }
+
+    fun shows(kind: AlertKind): Preview = when (kind) {
+        AlertKind.Messages -> preview
+        AlertKind.GroupMessages -> groupPreview
+        AlertKind.Calls -> callPreview
+        AlertKind.GroupCalls -> groupCallPreview
+    }
+
+    fun withNotifies(kind: AlertKind, on: Boolean): Settings = when (kind) {
+        AlertKind.Messages -> copy(notifications = on)
+        AlertKind.GroupMessages -> copy(groupNotifications = on)
+        AlertKind.Calls -> copy(callNotifications = on)
+        AlertKind.GroupCalls -> copy(groupCallNotifications = on)
+    }
+
+    fun withShows(kind: AlertKind, shown: Preview): Settings = when (kind) {
+        AlertKind.Messages -> copy(preview = shown)
+        AlertKind.GroupMessages -> copy(groupPreview = shown)
+        AlertKind.Calls -> copy(callPreview = shown)
+        AlertKind.GroupCalls -> copy(groupCallPreview = shown)
+    }
+}
 
 enum class Preview { NameAndMessage, NameOnly, Nothing }
 
@@ -339,17 +374,18 @@ class SignalClient private constructor(private val context: Context) {
                 Log.i("StillNotify", "New message shown on screen; no notification")
                 return
             }
-            when (Preview.entries[notification.previewMode.coerceIn(0, Preview.entries.lastIndex)]) {
+            val kind = if (notification.isGroup) AlertKind.GroupMessages else AlertKind.Messages
+            when (preview(notification.previewMode)) {
                 Preview.NameAndMessage -> Notifier.message(
-                    context, notification.threadId, notification.title, notification.sender,
+                    context, kind, notification.threadId, notification.title, notification.sender,
                     notification.isGroup, notification.body, notification.timeMs,
                 )
                 Preview.NameOnly -> Notifier.message(
-                    context, notification.threadId, notification.title, notification.sender,
+                    context, kind, notification.threadId, notification.title, notification.sender,
                     notification.isGroup, context.getString(R.string.new_message), notification.timeMs,
                 )
                 Preview.Nothing -> Notifier.message(
-                    context, notification.threadId, "Sotto", "Sotto",
+                    context, kind, notification.threadId, "Sotto", "Sotto",
                     false, context.getString(R.string.new_message), notification.timeMs,
                 )
             }
@@ -1333,13 +1369,19 @@ class SignalClient private constructor(private val context: Context) {
         readReceipts = readReceipts,
         typingIndicators = typingIndicators,
         notifications = notifications,
-        preview = Preview.entries[preview.coerceIn(0, Preview.entries.lastIndex)],
+        preview = preview(preview),
         enterSends = enterSends,
         largeText = largeText,
         groupNotifications = groupNotifications,
+        groupPreview = preview(groupPreview),
         callNotifications = callNotifications,
+        callPreview = preview(callPreview),
+        groupCallNotifications = groupCallNotifications,
+        groupCallPreview = preview(groupCallPreview),
         blockUnknown = blockUnknown,
     )
+
+    private fun preview(mode: Int) = Preview.entries[mode.coerceIn(0, Preview.entries.lastIndex)]
 
     private fun Settings.toFfi() = FfiSettings(
         readReceipts = readReceipts,
@@ -1349,7 +1391,11 @@ class SignalClient private constructor(private val context: Context) {
         enterSends = enterSends,
         largeText = largeText,
         groupNotifications = groupNotifications,
+        groupPreview = groupPreview.ordinal,
         callNotifications = callNotifications,
+        callPreview = callPreview.ordinal,
+        groupCallNotifications = groupCallNotifications,
+        groupCallPreview = groupCallPreview.ordinal,
         blockUnknown = blockUnknown,
     )
 

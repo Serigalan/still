@@ -59,11 +59,11 @@ import com.serigalan.kompakt.kit.rememberPagedState
 
 data class ContactItem(val id: Long, val name: String, val number: String?)
 
-/** What can be started from the conversation list: a conversation, a group or a call link; and the call links there are. */
+/** What can be started from the conversation list: a conversation, a group or a call link. */
 @Composable
 fun CreateScreen(
     onBack: () -> Unit, onContacts: () -> Unit, onFind: (FindMode) -> Unit, onNewGroup: () -> Unit,
-    onCallLink: () -> Unit, onCallLinks: () -> Unit,
+    onCallLink: () -> Unit,
 ) {
     Screen(stringResource(R.string.create), onBack) {
         PagedList(rememberPagedState(), inset = false) {
@@ -72,7 +72,6 @@ fun CreateScreen(
             MenuRow(stringResource(R.string.find_by_phone_number), { onFind(FindMode.PhoneNumber) })
             MenuRow(stringResource(R.string.new_group), onNewGroup)
             MenuRow(stringResource(R.string.new_call_link), onCallLink)
-            MenuRow(stringResource(R.string.call_links), onCallLinks)
         }
     }
 }
@@ -134,7 +133,9 @@ fun NewGroupScreen(contacts: List<ContactItem>, busy: Boolean, onBack: () -> Uni
 }
 
 data class DetailsUi(
-    val title: String, val label: String?, val isGroup: Boolean, val timer: String,
+    val title: String, val label: String?, val isGroup: Boolean,
+    /** After how long messages disappear; null while they stay. */
+    val timer: String?,
     /** False in a group whose settings only its admins may change, when this account is not one. */
     val canEdit: Boolean,
     val muted: Boolean,
@@ -166,7 +167,8 @@ fun DetailsScreen(
     onDelete: () -> Unit, onMember: (Long) -> Unit,
     onPin: (Boolean) -> Unit = {}, onBlock: (Boolean) -> Unit = {}, onSafetyNumber: () -> Unit = {},
     onAddMember: () -> Unit = {}, onLeave: () -> Unit = {}, onArchive: (Boolean) -> Unit = {},
-    onSendFile: () -> Unit = {},
+    /** Turns disappearing messages on or off; [onTimer] opens the choice of how long they stay. */
+    onTimerOn: (Boolean) -> Unit = {},
     onDescription: () -> Unit = {}, onAnnouncementsOnly: (Boolean) -> Unit = {}, onGroupLink: () -> Unit = {},
     onPending: () -> Unit = {},
 ) {
@@ -175,35 +177,40 @@ fun DetailsScreen(
     val leave = stringResource(R.string.leave)
     val deleteTitle = stringResource(R.string.ask_delete_conversation)
     val delete = stringResource(R.string.delete)
-    Screen(state.title, onBack, state.label) {
-        PagedList(rememberPagedState(), inset = false) {
-            MenuRow(stringResource(R.string.send_file), onSendFile)
-            if (state.isGroup && state.canEdit) MenuRow(stringResource(R.string.group_name), onRename, state.title)
-            if (state.isGroup && (state.canEdit || state.description != null)) {
-                MenuRow(stringResource(R.string.group_description), onDescription, state.description ?: stringResource(R.string.add_group_description))
-            }
-            if (state.canEdit) MenuRow(stringResource(R.string.disappearing_messages), onTimer, state.timer)
-            else EntryRow(stringResource(R.string.disappearing_messages), state.timer)
-            SwitchRow(stringResource(R.string.mute), state.muted, onMute)
-            SwitchRow(stringResource(R.string.pin), state.pinned, onPin)
-            SwitchRow(stringResource(R.string.archive), state.archived, onArchive)
-            SwitchRow(stringResource(R.string.block), state.blocked, onBlock)
-            if (!state.isGroup) MenuRow(stringResource(R.string.safety_number), onSafetyNumber)
-            if (state.isGroup && state.canAdd) MenuRow(stringResource(R.string.add_member), onAddMember)
-            if (state.isGroup && (state.admin || state.linkOn)) {
-                MenuRow(stringResource(R.string.group_link), onGroupLink, stringResource(if (state.linkOn) R.string.on else R.string.off))
-            }
-            if (state.isGroup && state.pending > 0) MenuRow(stringResource(R.string.requests_and_invites), onPending, state.pending.toString())
-            if (state.isGroup && state.admin) SwitchRow(stringResource(R.string.only_admins_send_switch), state.announcementsOnly, onAnnouncementsOnly)
-            if (state.canLeave) ActionRow(stringResource(R.string.leave_group), { ask(leaveTitle, leave, state.title, onLeave) })
-            ActionRow(stringResource(R.string.delete_conversation), { ask(deleteTitle, delete, state.title, onDelete) })
-            if (state.members.isNotEmpty()) {
-                SectionHeading(pluralStringResource(R.plurals.group_size, state.members.size, state.members.size))
-                state.members.forEach { member ->
-                    EntryRow(member.name, if (member.id in state.admins) stringResource(R.string.admin) else null, onClick = { onMember(member.id) })
-                }
+    val rows = buildList {
+        fun row(key: Any, content: @Composable () -> Unit) = add(Entry(key, row = content))
+        if (state.isGroup && state.canEdit) row("name") { MenuRow(stringResource(R.string.group_name), onRename, state.title) }
+        if (state.isGroup && (state.canEdit || state.description != null)) {
+            row("description") { MenuRow(stringResource(R.string.group_description), onDescription, state.description ?: stringResource(R.string.none)) }
+        }
+        row("mute") { SwitchRow(stringResource(R.string.mute), state.muted, onMute) }
+        row("pin") { SwitchRow(stringResource(R.string.pin), state.pinned, onPin) }
+        row("archive") { SwitchRow(stringResource(R.string.archive), state.archived, onArchive) }
+        row("block") { SwitchRow(stringResource(R.string.block), state.blocked, onBlock) }
+        row("timer") { SwitchRow(stringResource(R.string.disappearing_messages), state.timer != null, onTimerOn, enabled = state.canEdit) }
+        if (state.timer != null) row("duration") {
+            if (state.canEdit) MenuRow(stringResource(R.string.timer_duration), onTimer, state.timer)
+            else EntryRow(stringResource(R.string.timer_duration), state.timer)
+        }
+        if (!state.isGroup) row("safety") { MenuRow(stringResource(R.string.safety_number), onSafetyNumber) }
+        if (state.isGroup && state.canAdd) row("add") { MenuRow(stringResource(R.string.add_member), onAddMember) }
+        if (state.isGroup && (state.admin || state.linkOn)) {
+            row("link") { MenuRow(stringResource(R.string.group_link), onGroupLink, stringResource(if (state.linkOn) R.string.on else R.string.off)) }
+        }
+        if (state.isGroup && state.pending > 0) row("pending") { MenuRow(stringResource(R.string.requests_and_invites), onPending, state.pending.toString()) }
+        if (state.isGroup && state.admin) row("announcements") { SwitchRow(stringResource(R.string.only_admins_send_switch), state.announcementsOnly, onAnnouncementsOnly) }
+        if (state.canLeave) row("leave") { ActionRow(stringResource(R.string.leave_group), { ask(leaveTitle, leave, state.title, onLeave) }) }
+        row("delete") { ActionRow(stringResource(R.string.delete_conversation), { ask(deleteTitle, delete, state.title, onDelete) }) }
+        if (state.members.isNotEmpty()) {
+            add(Entry("members", heading = true) { SectionHeading(pluralStringResource(R.plurals.group_size, state.members.size, state.members.size)) })
+            state.members.forEach { member ->
+                row(member.id) { EntryRow(member.name, if (member.id in state.admins) stringResource(R.string.admin) else null, onClick = { onMember(member.id) }) }
             }
         }
+    }
+    Screen(state.title, onBack, state.label) {
+        // As high as the rows of the settings, so that a person's fit on one page.
+        EntryList(rows, modifier = Modifier.weight(1f), rowHeight = 57.dp)
     }
 }
 
@@ -285,13 +292,16 @@ fun SearchScreen(
 }
 
 /** Seconds of each offered timer, as in Signal. */
-val TIMER_CHOICES = listOf(0, 30, 300, 3600, 28800, 86400, 604800, 2419200)
+val TIMER_CHOICES = listOf(30, 300, 3600, 28800, 86400, 604800, 2419200)
+
+/** What disappearing messages start with when they are turned on: the longest, which takes the least away. */
+val TIMER_DEFAULT = TIMER_CHOICES.last()
 
 @Composable
 fun TimerScreen(current: Int, format: (Int) -> String, onBack: () -> Unit, onPick: (Int) -> Unit) {
-    Screen(stringResource(R.string.disappearing_messages), onBack) {
+    Screen(stringResource(R.string.timer_duration), onBack, label = stringResource(R.string.disappearing_messages)) {
         PagedList(rememberPagedState(), inset = false) {
-            (TIMER_CHOICES + current).distinct().sorted().forEach { seconds ->
+            (TIMER_CHOICES + current).filter { it > 0 }.distinct().sorted().forEach { seconds ->
                 ChoiceRow(format(seconds), seconds == current, { onPick(seconds) })
             }
         }
@@ -350,12 +360,12 @@ fun LinkConfirmScreen(
     }
 }
 
-enum class SettingsPage { Main, Account, Devices, Privacy, Notifications, Ringtone, Chats, PageKeys, PageKeysHelp, Unread, Advanced, About }
+enum class SettingsPage { Main, Account, Devices, Privacy, Chats, PageKeys, PageKeysHelp, Unread, Advanced, About }
 
 /** One other device on the account, as the Linked devices screen shows it. */
 data class DeviceRow(val id: Int, val name: String, val lastSeen: String)
 
-/** One built-in phone ringtone listed on the Call ringtone screen. */
+/** One of the sounds built into the phone. */
 data class RingtoneOption(val title: String, val uri: String)
 
 data class SettingsUi(
@@ -373,19 +383,12 @@ data class SettingsUi(
     val devicesRefreshing: Boolean = false,
     val devicesUpdatedAt: String? = null,
     val readReceipts: Boolean, val typingIndicators: Boolean,
-    val notifications: Boolean, val preview: Int,
-    val ringtoneLabel: String = "",
-    val ringtoneMode: String = "default",
-    val ringtoneUri: String? = null,
-    val systemRingtones: List<RingtoneOption> = emptyList(),
     val enterSends: Boolean, val largeText: Boolean,
     val volumeKeys: VolumeKeys = VolumeKeys.DOWN_FORWARD,
     /** How the unread conversations are opened: by a button over the list, by scrolling up from its first page. */
     val unreadButton: Boolean = false, val unreadByScrolling: Boolean = true,
     /** Apps that take key presses before any app does, which can keep the volume keys from Still. */
     val keyCatchers: List<String> = emptyList(),
-    val groupNotifications: Boolean = true,
-    val callNotifications: Boolean = true,
     /** Messages and calls from people neither among the contacts nor accepted are dropped. */
     val blockUnknown: Boolean = false,
     /** The task chat is turned on. */
@@ -395,18 +398,11 @@ data class SettingsUi(
 interface SettingsActions {
     fun readReceipts(on: Boolean)
     fun typingIndicators(on: Boolean)
-    fun notifications(on: Boolean)
-    fun preview(choice: Int)
-    fun ringtoneDefault()
-    fun ringtoneSilent()
-    fun ringtoneSystem(uri: String, title: String)
     fun enterSends(on: Boolean)
     fun largeText(on: Boolean)
     fun volumeKeys(keys: VolumeKeys)
     fun unreadButton(on: Boolean)
     fun unreadByScrolling(on: Boolean)
-    fun groupNotifications(on: Boolean)
-    fun callNotifications(on: Boolean)
     fun blockUnknown(on: Boolean)
     /** Opens the phone's accessibility settings, where such apps are turned off. */
     fun accessibilitySettings()
@@ -418,6 +414,10 @@ interface SettingsActions {
     fun refreshDevices()
     /** Opens the account's profile: name, "About" and username. */
     fun profile() {}
+    /** Opens the notification settings. */
+    fun notifications() {}
+    /** Opens the call links there are. */
+    fun callLinks() {}
     /** Opens the backup settings. */
     fun backups() {}
     /** Opens the settings of the task chat. */
@@ -432,8 +432,6 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
         SettingsPage.Account -> stringResource(R.string.account)
         SettingsPage.Devices -> stringResource(R.string.linked_devices)
         SettingsPage.Privacy -> stringResource(R.string.privacy)
-        SettingsPage.Notifications -> stringResource(R.string.notifications)
-        SettingsPage.Ringtone -> stringResource(R.string.call_ringtone)
         SettingsPage.Chats -> stringResource(R.string.chats)
         SettingsPage.PageKeys, SettingsPage.PageKeysHelp -> stringResource(R.string.volume_keys)
         SettingsPage.Unread -> stringResource(R.string.unread_messages)
@@ -448,8 +446,9 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                     MenuRow(stringResource(R.string.profile), actions::profile)
                     MenuRow(stringResource(R.string.account), { onOpen(SettingsPage.Account) })
                     MenuRow(stringResource(R.string.privacy), { onOpen(SettingsPage.Privacy) })
-                    MenuRow(stringResource(R.string.notifications), { onOpen(SettingsPage.Notifications) })
+                    MenuRow(stringResource(R.string.notifications), actions::notifications)
                     MenuRow(stringResource(R.string.chats), { onOpen(SettingsPage.Chats) })
+                    MenuRow(stringResource(R.string.call_links), actions::callLinks)
                     MenuRow(stringResource(R.string.backups), actions::backups)
                     MenuRow(stringResource(R.string.advanced), { onOpen(SettingsPage.Advanced) })
                     MenuRow(stringResource(R.string.about), { onOpen(SettingsPage.About) })
@@ -500,22 +499,6 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                     SwitchRow(stringResource(R.string.read_receipts), state.readReceipts, actions::readReceipts)
                     SwitchRow(stringResource(R.string.typing_indicators), state.typingIndicators, actions::typingIndicators)
                     SwitchRow(stringResource(R.string.block_unknown), state.blockUnknown, actions::blockUnknown)
-                }
-                SettingsPage.Notifications -> {
-                    SwitchRow(stringResource(R.string.notifications), state.notifications, actions::notifications)
-                    SwitchRow(stringResource(R.string.group_notifications), state.groupNotifications, actions::groupNotifications)
-                    SwitchRow(stringResource(R.string.call_notifications), state.callNotifications, actions::callNotifications)
-                    MenuRow(stringResource(R.string.call_ringtone), { onOpen(SettingsPage.Ringtone) }, state.ringtoneLabel)
-                    listOf(R.string.name_and_message, R.string.name_only, R.string.no_name_or_message).forEachIndexed { i, label ->
-                        ChoiceRow(stringResource(label), state.preview == i, { actions.preview(i) })
-                    }
-                }
-                SettingsPage.Ringtone -> {
-                    ChoiceRow(stringResource(R.string.system_default), state.ringtoneMode == "default", actions::ringtoneDefault)
-                    ChoiceRow(stringResource(R.string.silent), state.ringtoneMode == "silent", actions::ringtoneSilent)
-                    state.systemRingtones.forEach { rt ->
-                        ChoiceRow(rt.title, state.ringtoneMode == "system" && state.ringtoneUri == rt.uri, { actions.ringtoneSystem(rt.uri, rt.title) })
-                    }
                 }
                 SettingsPage.Chats -> {
                     SwitchRow(stringResource(R.string.large_text), state.largeText, actions::largeText)
@@ -608,13 +591,12 @@ fun CallLinksScreen(
     }
 }
 
-/** Creates a new Signal Call Link with an optional name and approval requirement; below it, the way to those there are. */
+/** Creates a new Signal Call Link with an optional name and approval requirement. */
 @Composable
 fun CreateCallLinkScreen(
     busy: Boolean,
     error: String?,
     onBack: () -> Unit,
-    onLinks: () -> Unit,
     onCreate: (name: String, requireApproval: Boolean) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
@@ -631,7 +613,6 @@ fun CreateCallLinkScreen(
                 stringResource(if (busy) R.string.creating else R.string.create), { onCreate(name.trim(), requireApproval) },
                 Modifier.acrossPage().padding(bottom = 12.dp), enabled = !busy,
             )
-            MenuRow(stringResource(R.string.call_links), onLinks)
         }
     }
 }

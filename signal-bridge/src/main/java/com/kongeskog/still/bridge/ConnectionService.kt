@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.IBinder
@@ -177,7 +178,9 @@ class CallActionReceiver : BroadcastReceiver() {
 internal object Notifier {
     const val CONNECTION_ID = 1
     private const val CONNECTION_CHANNEL = "connection"
-    private const val MESSAGE_CHANNEL = "messages"
+    /** Up to 0.9.0 the channel of all messages and of the tasks. */
+    private const val OLD_MESSAGE_CHANNEL = "messages"
+    private const val TASK_CHANNEL = "tasks"
     private const val ONGOING_CALL_CHANNEL = "ongoing_calls"
     const val EXTRA_THREAD = "thread"
     const val EXTRA_SHOW_CALL = "show_call"
@@ -197,7 +200,6 @@ internal object Notifier {
                 setShowBadge(false)
             },
         )
-        manager.createNotificationChannel(NotificationChannel(MESSAGE_CHANNEL, context.getString(R.string.channel_messages), NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(
             NotificationChannel(ONGOING_CALL_CHANNEL, context.getString(R.string.channel_ongoing_calls), NotificationManager.IMPORTANCE_DEFAULT).apply {
                 setSound(null, null)
@@ -205,6 +207,42 @@ internal object Notifier {
                 setShowBadge(false)
             },
         )
+        dropUnused(manager, OLD_MESSAGE_CHANNEL)
+    }
+
+    /**
+     * The channel of the messages of [kind]. A channel keeps the sound it was made with, so every
+     * sound has one of its own, and the one before goes. Vibrating is left to [Alerts].
+     */
+    private fun messageChannel(context: Context, kind: AlertKind): String {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val sound = Alerts.current(context, kind).sound
+        val prefix = "${kind.key}:"
+        val id = prefix + when (sound) {
+            AlertSound.Default -> "default"
+            AlertSound.Silent -> "silent"
+            is AlertSound.BuiltIn -> Integer.toHexString(sound.uri.hashCode())
+        }
+        val name = context.getString(if (kind == AlertKind.GroupMessages) R.string.channel_group_messages else R.string.channel_private_messages)
+        manager.createNotificationChannel(
+            NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(Alerts.uri(kind, sound), Alerts.attributes(AudioAttributes.USAGE_NOTIFICATION))
+                enableVibration(false)
+            },
+        )
+        manager.notificationChannels.filter { it.id.startsWith(prefix) && it.id != id }.forEach { dropUnused(manager, it.id) }
+        return id
+    }
+
+    /** Deletes a channel, unless one of its notifications is still shown, which would go with it. */
+    private fun dropUnused(manager: NotificationManager, channel: String) {
+        if (manager.activeNotifications.none { it.notification.channelId == channel }) manager.deleteNotificationChannel(channel)
+    }
+
+    private fun taskChannel(context: Context): String {
+        context.getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(TASK_CHANNEL, context.getString(R.string.tasks), NotificationManager.IMPORTANCE_HIGH))
+        return TASK_CHANNEL
     }
 
     fun connection(context: Context, state: String): Notification =
@@ -220,14 +258,14 @@ internal object Notifier {
      * MessagingStyle, so the lock-screen line from the Signal Lock app can read the
      * conversation title and message the same way it reads Signal's.
      */
-    fun message(context: Context, threadId: Long, title: String, sender: String, isGroup: Boolean, body: String, time: Long) {
-        createChannels(context)
+    fun message(context: Context, kind: AlertKind, threadId: Long, title: String, sender: String, isGroup: Boolean, body: String, time: Long) {
+        val channel = messageChannel(context, kind)
         val person = Person.Builder().setName(sender).build()
         val style = Notification.MessagingStyle(Person.Builder().setName(context.getString(R.string.label_you)).build())
             .setGroupConversation(isGroup)
             .addMessage(body, time, person)
         if (isGroup) style.setConversationTitle(title)
-        val notification = Notification.Builder(context, MESSAGE_CHANNEL)
+        val notification = Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_stat_still)
             .setStyle(style)
             .setCategory(Notification.CATEGORY_MESSAGE)
@@ -236,7 +274,11 @@ internal object Notifier {
             .setAutoCancel(true)
             .setContentIntent(open(context, threadId))
             .build()
-        context.getSystemService(NotificationManager::class.java).notify(THREAD_ID_BASE + threadId.toInt(), notification)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.notify(THREAD_ID_BASE + threadId.toInt(), notification)
+        // Not where the phone's own settings keep these notifications quiet.
+        val importance = manager.getNotificationChannel(channel)?.importance ?: NotificationManager.IMPORTANCE_NONE
+        if (manager.areNotificationsEnabled() && importance >= NotificationManager.IMPORTANCE_DEFAULT) Alerts.vibrateForMessage(context, kind)
     }
 
     private const val CALL_CHANNEL = "calls"
@@ -252,7 +294,7 @@ internal object Notifier {
         val caller = Person.Builder().setName(name.ifBlank { "Signal" }).setImportant(true).build()
         val builder = Notification.Builder(context, CALL_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_still)
-            .setContentTitle(name)
+            .setContentTitle(name.ifBlank { "Signal" })
             .setContentText(context.getString(R.string.incoming_call))
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
@@ -267,7 +309,14 @@ internal object Notifier {
     /** Ongoing CallStyle notification attached to [ConnectionService] while a voice call runs. */
     fun ongoingCall(context: Context, call: CallState): Notification {
         createChannels(context)
-        val caller = Person.Builder().setName(call.name.ifBlank { "Signal" }).setImportant(true).build()
+        val settings = SignalClient.get(context).settings.value
+        val hidden = when (call.kind) {
+            CallKind.Direct -> settings.shows(AlertKind.Calls) == Preview.Nothing
+            CallKind.Group -> settings.shows(AlertKind.GroupCalls) == Preview.Nothing
+            CallKind.CallLink -> false
+        }
+        val name = call.name.takeUnless { hidden || it.isBlank() } ?: "Signal"
+        val caller = Person.Builder().setName(name).setImportant(true).build()
         val hangUpIntent = callAction(context, CallActionReceiver.ACTION_HANG_UP, REQ_HANG_UP)
         val statusText = when (call.phase) {
             CallPhase.Calling -> context.getString(R.string.call_calling)
@@ -277,7 +326,7 @@ internal object Notifier {
         }
         val builder = Notification.Builder(context, ONGOING_CALL_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_still)
-            .setContentTitle(call.name.ifBlank { "Signal" })
+            .setContentTitle(name)
             .setContentText(statusText)
             .setCategory(Notification.CATEGORY_CALL)
             .setStyle(Notification.CallStyle.forOngoingCall(caller, hangUpIntent))
@@ -326,12 +375,11 @@ internal object Notifier {
     /** New tasks in a list, announced as new messages in its chat [chat]. */
     fun newTasks(context: Context, chat: Long, name: String, titles: List<String>) {
         if (titles.isEmpty() || SignalClient.get(context).visibleThread == chat) return
-        createChannels(context)
         val person = Person.Builder().setName(name).build()
         val style = Notification.MessagingStyle(Person.Builder().setName(context.getString(R.string.label_you)).build())
         val now = System.currentTimeMillis()
         titles.takeLast(5).forEach { style.addMessage(it, now, person) }
-        val notification = Notification.Builder(context, MESSAGE_CHANNEL)
+        val notification = Notification.Builder(context, taskChannel(context))
             .setSmallIcon(R.drawable.ic_stat_still)
             .setStyle(style)
             .setCategory(Notification.CATEGORY_MESSAGE)
@@ -345,8 +393,7 @@ internal object Notifier {
 
     /** A task in the list of chat [chat] has fallen due. */
     fun taskDue(context: Context, chat: Long, id: Long, title: String) {
-        createChannels(context)
-        val notification = Notification.Builder(context, MESSAGE_CHANNEL)
+        val notification = Notification.Builder(context, taskChannel(context))
             .setSmallIcon(R.drawable.ic_stat_still)
             .setContentTitle(context.getString(R.string.task_due))
             .setContentText(title)

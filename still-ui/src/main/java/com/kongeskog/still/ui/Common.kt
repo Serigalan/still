@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.text.TextMMD
 import com.serigalan.kompakt.kit.ButtonSize
@@ -91,11 +92,12 @@ class Entry(val key: Any, val heading: Boolean = false, val row: @Composable () 
 
 /**
  * A list that can be long, such as the contacts, a page at a time: only the rows shown are
- * built. With another [query] it starts at its first page again.
+ * built. With another [query] it starts at its first page again. All rows are equally high, at
+ * least [rowHeight], whether they have a switch, a second line or neither.
  */
 @Composable
-fun EntryList(entries: List<Entry>, query: String, modifier: Modifier = Modifier) = key(query) {
-    PagedRows(entries.size, modifier, key = { entries[it].key }, heading = { entries[it].heading }) { entries[it].row() }
+fun EntryList(entries: List<Entry>, query: String = "", modifier: Modifier = Modifier, rowHeight: Dp = 72.dp) = key(query) {
+    PagedRows(entries.size, modifier, rowHeight, key = { entries[it].key }, heading = { entries[it].heading }) { entries[it].row() }
 }
 
 /** Asks before something that cannot be taken back, in the kit's sheet. */

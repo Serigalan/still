@@ -64,12 +64,25 @@ mod cloud_backup;
 pub use backup::{BackupRead, BackupWrite};
 pub use still_signal::groups::{JoinInfo, LinkAccess, LinkProblem};
 
+/// Messages from one person. Until 0.9.0 the switch for all messages; see [`read_settings`].
 const SETTING_NOTIFICATIONS: &str = "setting.notifications";
 const SETTING_PREVIEW: &str = "setting.preview";
 const SETTING_ENTER_SENDS: &str = "setting.enter_sends";
 const SETTING_LARGE_TEXT: &str = "setting.large_text";
+/// Until 0.9.0 the switch for groups, below the one for all messages. Only read.
 const SETTING_GROUP_NOTIFICATIONS: &str = "setting.group_notifications";
+const SETTING_GROUP_MESSAGES: &str = "setting.group_messages";
+const SETTING_GROUP_PREVIEW: &str = "setting.group_preview";
+/// Calls from one person. Until 0.9.0 the switch for all calls; see [`read_settings`].
 const SETTING_CALL_NOTIFICATIONS: &str = "setting.call_notifications";
+const SETTING_CALL_PREVIEW: &str = "setting.call_preview";
+const SETTING_GROUP_CALLS: &str = "setting.group_calls";
+const SETTING_GROUP_CALL_PREVIEW: &str = "setting.group_call_preview";
+
+/// What a notification shows: the name and the message, only the name, or neither.
+const PREVIEW_ALL: i32 = 0;
+const PREVIEW_NAME: i32 = 1;
+const PREVIEW_NOTHING: i32 = 2;
 
 fn now_millis() -> i64 {
     SystemTime::now()
@@ -91,15 +104,22 @@ pub struct AccountInfo {
 pub struct AppSettings {
     pub read_receipts: bool,
     pub typing_indicators: bool,
+    /// Whether messages from one person notify. Groups and calls have switches of their own.
     pub notifications: bool,
-    /// 0 = NameAndMessage, 1 = NameOnly, 2 = Nothing
+    /// What such a notification shows: 0 = NameAndMessage, 1 = NameOnly, 2 = Nothing
     pub preview: i32,
     pub enter_sends: bool,
     pub large_text: bool,
-    /// Whether messages in groups notify; chats with one person follow [`Self::notifications`].
+    /// Whether messages in groups notify, and what is shown of them.
     pub group_notifications: bool,
-    /// Whether incoming calls ring. Off, a call goes unanswered and is only reported as missed.
+    pub group_preview: i32,
+    /// Whether calls from one person ring. Off, a call goes unanswered and is only reported as
+    /// missed. A call has no message to show: 1 = NameOnly, 2 = Nothing
     pub call_notifications: bool,
+    pub call_preview: i32,
+    /// The same for calls in groups; off, the conversation still shows that a call is on.
+    pub group_call_notifications: bool,
+    pub group_call_preview: i32,
     /// Whether messages and calls from people neither among the contacts nor accepted are
     /// dropped unseen, instead of arriving as a message request.
     pub block_unknown: bool,
@@ -111,11 +131,15 @@ impl Default for AppSettings {
             read_receipts: true,
             typing_indicators: true,
             notifications: true,
-            preview: 0,
+            preview: PREVIEW_ALL,
             enter_sends: false,
             large_text: false,
             group_notifications: true,
+            group_preview: PREVIEW_ALL,
             call_notifications: true,
+            call_preview: PREVIEW_NAME,
+            group_call_notifications: true,
+            group_call_preview: PREVIEW_NAME,
             block_unknown: false,
         }
     }
@@ -123,7 +147,12 @@ impl Default for AppSettings {
 
 /// Whether a new message in a conversation is announced with a notification.
 fn notifies(settings: &AppSettings, muted: bool, is_group: bool) -> bool {
-    settings.notifications && !muted && (!is_group || settings.group_notifications)
+    !muted
+        && if is_group {
+            settings.group_notifications
+        } else {
+            settings.notifications
+        }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -931,7 +960,18 @@ impl StillEngine {
                 SETTING_NOTIFICATIONS,
                 if next.notifications { "true" } else { "false" },
             )?;
-            acct.put_i64(SETTING_PREVIEW, next.preview.clamp(0, 2) as i64)?;
+            for (key, preview, least) in [
+                (SETTING_PREVIEW, next.preview, PREVIEW_ALL),
+                (SETTING_GROUP_PREVIEW, next.group_preview, PREVIEW_ALL),
+                (SETTING_CALL_PREVIEW, next.call_preview, PREVIEW_NAME),
+                (
+                    SETTING_GROUP_CALL_PREVIEW,
+                    next.group_call_preview,
+                    PREVIEW_NAME,
+                ),
+            ] {
+                acct.put_i64(key, preview.clamp(least, PREVIEW_NOTHING) as i64)?;
+            }
             acct.put_str(
                 SETTING_ENTER_SENDS,
                 if next.enter_sends { "true" } else { "false" },
@@ -941,7 +981,7 @@ impl StillEngine {
                 if next.large_text { "true" } else { "false" },
             )?;
             acct.put_str(
-                SETTING_GROUP_NOTIFICATIONS,
+                SETTING_GROUP_MESSAGES,
                 if next.group_notifications {
                     "true"
                 } else {
@@ -951,6 +991,14 @@ impl StillEngine {
             acct.put_str(
                 SETTING_CALL_NOTIFICATIONS,
                 if next.call_notifications {
+                    "true"
+                } else {
+                    "false"
+                },
+            )?;
+            acct.put_str(
+                SETTING_GROUP_CALLS,
+                if next.group_call_notifications {
                     "true"
                 } else {
                     "false"
@@ -2965,7 +3013,6 @@ impl EventSink for EngineBridgeSink {
         let labels = self.labels.get();
         self.events.on_data_changed();
         if let Ok(settings) = read_settings(&self.store)
-            && settings.notifications
             && let Ok(Some((thread, sender))) = self.store.with_conn(|conn| {
                 let dao = ChatDao::new(conn);
                 let Some(t) = dao.thread(msg.thread_id)? else {
@@ -2993,7 +3040,11 @@ impl EventSink for EngineBridgeSink {
                 is_group,
                 body: msg.body,
                 time_ms: now_millis(),
-                preview_mode: settings.preview,
+                preview_mode: if is_group {
+                    settings.group_preview
+                } else {
+                    settings.preview
+                },
             });
         }
 
@@ -3269,6 +3320,9 @@ fn decode_call_signaling(call: &IncomingCallSignaling) -> Result<DecodedCallSign
     })
 }
 
+/// The settings. Those of groups and of group calls that were never saved on their own follow
+/// what was in force up to 0.9.0: groups were quiet too with the messages off, looked like any
+/// other message, and there was one switch for all calls, which always showed who calls.
 fn read_settings(store: &StillStore) -> Result<AppSettings> {
     store
         .with_conn(|conn| {
@@ -3280,24 +3334,46 @@ fn read_settings(store: &StillStore) -> Result<AppSettings> {
                 == Some("true");
             let typing = acct.get_string(keys::SETTING_TYPING)?.as_deref() != Some("false");
             let notifications = acct.get_string(SETTING_NOTIFICATIONS)?.as_deref() != Some("false");
-            let preview = acct.get_i64(SETTING_PREVIEW)?.unwrap_or(0).clamp(0, 2) as i32;
+            let preview = |key: &str, least: i32, unset: i32| -> still_store::Result<i32> {
+                Ok(acct.get_i64(key)?.map_or(unset, |p| {
+                    p.clamp(least as i64, PREVIEW_NOTHING as i64) as i32
+                }))
+            };
+            let message_preview = preview(SETTING_PREVIEW, PREVIEW_ALL, PREVIEW_ALL)?;
+            let group_preview = preview(SETTING_GROUP_PREVIEW, PREVIEW_ALL, message_preview)?;
+            let call_preview = preview(SETTING_CALL_PREVIEW, PREVIEW_NAME, PREVIEW_NAME)?;
+            let group_call_preview =
+                preview(SETTING_GROUP_CALL_PREVIEW, PREVIEW_NAME, PREVIEW_NAME)?;
             let enter_sends = acct.get_string(SETTING_ENTER_SENDS)?.as_deref() == Some("true");
             let large_text = acct.get_string(SETTING_LARGE_TEXT)?.as_deref() == Some("true");
-            let group_notifications =
-                acct.get_string(SETTING_GROUP_NOTIFICATIONS)?.as_deref() != Some("false");
+            let group_notifications = match acct.get_string(SETTING_GROUP_MESSAGES)? {
+                Some(on) => on != "false",
+                None => {
+                    notifications
+                        && acct.get_string(SETTING_GROUP_NOTIFICATIONS)?.as_deref() != Some("false")
+                }
+            };
             let call_notifications =
                 acct.get_string(SETTING_CALL_NOTIFICATIONS)?.as_deref() != Some("false");
+            let group_call_notifications = match acct.get_string(SETTING_GROUP_CALLS)? {
+                Some(on) => on != "false",
+                None => call_notifications,
+            };
             let block_unknown =
                 acct.get_string(keys::SETTING_BLOCK_UNKNOWN)?.as_deref() == Some("true");
             Ok(AppSettings {
                 read_receipts: rr,
                 typing_indicators: typing,
                 notifications,
-                preview,
+                preview: message_preview,
                 enter_sends,
                 large_text,
                 group_notifications,
+                group_preview,
                 call_notifications,
+                call_preview,
+                group_call_notifications,
+                group_call_preview,
                 block_unknown,
             })
         })
@@ -3436,7 +3512,7 @@ fn migrate_legacy_attachments(store: &StillStore, attachments_dir: &Path) {
 mod tests {
 
     #[test]
-    fn group_switch_quiets_only_groups() {
+    fn each_switch_quiets_only_its_own() {
         let mut settings = AppSettings::default();
         assert!(notifies(&settings, false, true));
         settings.group_notifications = false;
@@ -3445,6 +3521,58 @@ mod tests {
         assert!(!notifies(&settings, true, false));
         settings.notifications = false;
         assert!(!notifies(&settings, false, false));
+        settings.group_notifications = true;
+        assert!(notifies(&settings, false, true));
+        assert!(!notifies(&settings, true, true));
+    }
+
+    #[test]
+    fn settings_of_an_older_version_stay_in_force() {
+        let suffix: u64 = rand::Rng::random(&mut rand::rng());
+        let dir = std::env::temp_dir().join(format!("still-settings-test-{suffix}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = StillStore::open(dir.join("db"), &[7; 32]).unwrap();
+        let put = |key: &str, value: &str| {
+            store
+                .with_conn(|c| AccountDao::new(c).put_str(key, value))
+                .unwrap()
+        };
+        assert_eq!(
+            read_settings(&store).unwrap(),
+            AppSettings {
+                read_receipts: false,
+                ..AppSettings::default()
+            }
+        );
+
+        // Messages off used to mean groups too, and calls off every call.
+        put("setting.notifications", "false");
+        put("setting.call_notifications", "false");
+        store
+            .with_conn(|c| AccountDao::new(c).put_i64("setting.preview", 2))
+            .unwrap();
+        let old = read_settings(&store).unwrap();
+        assert!(!old.notifications && !old.group_notifications);
+        assert!(!old.call_notifications && !old.group_call_notifications);
+        assert_eq!((old.preview, old.group_preview), (2, 2));
+        // A call has always shown who calls.
+        assert_eq!((old.call_preview, old.group_call_preview), (1, 1));
+
+        // Only groups off.
+        put("setting.notifications", "true");
+        put("setting.group_notifications", "false");
+        let old = read_settings(&store).unwrap();
+        assert!(old.notifications && !old.group_notifications);
+
+        // Once saved on its own, a switch no longer follows another.
+        put("setting.group_messages", "true");
+        put("setting.group_calls", "true");
+        put("setting.notifications", "false");
+        let new = read_settings(&store).unwrap();
+        assert!(!new.notifications && new.group_notifications);
+        assert!(!new.call_notifications && new.group_call_notifications);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
     use super::*;
 
@@ -3625,7 +3753,9 @@ mod tests {
         settings.large_text = true;
         settings.preview = 2;
         settings.group_notifications = false;
+        settings.group_preview = 1;
         settings.call_notifications = false;
+        settings.group_call_preview = 2;
         engine.update_settings(settings.clone()).unwrap();
         assert_eq!(engine.settings().unwrap(), settings);
 
