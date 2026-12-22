@@ -6,7 +6,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.serigalan.kompakt.kit.ChoiceRow
 import com.serigalan.kompakt.kit.MenuRow
-import com.serigalan.kompakt.kit.SectionHeading
+import com.serigalan.kompakt.kit.RowList
 import com.serigalan.kompakt.kit.SwitchRow
 
 /** What announces itself, each with a switch and settings of its own. */
@@ -102,9 +102,8 @@ fun NotificationScreen(
         else -> kind.label
     }
     Screen(stringResource(title), onBack, label = label?.let { stringResource(it) }) {
-        val rows = buildList {
-            fun row(key: Any, content: @Composable () -> Unit) = add(Entry(key, row = content))
-            fun heading(label: Int) = add(Entry(label, heading = true) { SectionHeading(stringResource(label)) })
+        // Strength and pattern fit on one page together.
+        RowList(Modifier.weight(1f), rowHeight = if (page == NotifyPage.Vibration) 46.dp else 64.dp) {
             when (page) {
                 NotifyPage.Main -> NotifyKind.entries.forEach { k ->
                     row(k) { MenuRow(stringResource(k.label), { onOpen(NotifyPage.Kind, k) }, summary(state[k] ?: NotifyUi())) }
@@ -132,11 +131,11 @@ fun NotificationScreen(
                     sounds.forEach { s -> row(s.uri) { ChoiceRow(s.title, !chosen.silent && chosen.uri == s.uri, { actions.sound(kind, SoundUi(s.title, s.uri)) }) } }
                 }
                 NotifyPage.Vibration -> {
-                    heading(R.string.vibration_strength)
+                    heading("strength") { stringResource(R.string.vibration_strength) }
                     StrengthUi.entries.forEach { s -> row(s) { ChoiceRow(stringResource(s.label), current.strength == s, { actions.strength(kind, s) }) } }
                     // How it vibrates only matters while it does.
                     if (current.strength != StrengthUi.Off) {
-                        heading(R.string.vibration_pattern)
+                        heading("pattern") { stringResource(R.string.vibration_pattern) }
                         PatternUi.entries.forEach { p -> row(p) { ChoiceRow(stringResource(p.label), current.pattern == p, { actions.pattern(kind, p) }) } }
                     }
                 }
@@ -145,7 +144,5 @@ fun NotificationScreen(
                 }
             }
         }
-        // Strength and pattern fit on one page together.
-        EntryList(rows, modifier = Modifier.weight(1f), rowHeight = if (page == NotifyPage.Vibration) 46.dp else 64.dp)
     }
 }

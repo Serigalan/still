@@ -47,6 +47,7 @@ import com.serigalan.kompakt.kit.PagedRows
 import com.serigalan.kompakt.kit.Paper
 import com.serigalan.kompakt.kit.PrimaryButton
 import com.serigalan.kompakt.kit.RemovableRow
+import com.serigalan.kompakt.kit.RowList
 import com.serigalan.kompakt.kit.SearchHeader
 import com.serigalan.kompakt.kit.SearchPill
 import com.serigalan.kompakt.kit.SecondaryButton
@@ -177,40 +178,37 @@ fun DetailsScreen(
     val leave = stringResource(R.string.leave)
     val deleteTitle = stringResource(R.string.ask_delete_conversation)
     val delete = stringResource(R.string.delete)
-    val rows = buildList {
-        fun row(key: Any, content: @Composable () -> Unit) = add(Entry(key, row = content))
-        if (state.isGroup && state.canEdit) row("name") { MenuRow(stringResource(R.string.group_name), onRename, state.title) }
-        if (state.isGroup && (state.canEdit || state.description != null)) {
-            row("description") { MenuRow(stringResource(R.string.group_description), onDescription, state.description ?: stringResource(R.string.none)) }
-        }
-        row("mute") { SwitchRow(stringResource(R.string.mute), state.muted, onMute) }
-        row("pin") { SwitchRow(stringResource(R.string.pin), state.pinned, onPin) }
-        row("archive") { SwitchRow(stringResource(R.string.archive), state.archived, onArchive) }
-        row("block") { SwitchRow(stringResource(R.string.block), state.blocked, onBlock) }
-        row("timer") { SwitchRow(stringResource(R.string.disappearing_messages), state.timer != null, onTimerOn, enabled = state.canEdit) }
-        if (state.timer != null) row("duration") {
-            if (state.canEdit) MenuRow(stringResource(R.string.timer_duration), onTimer, state.timer)
-            else EntryRow(stringResource(R.string.timer_duration), state.timer)
-        }
-        if (!state.isGroup) row("safety") { MenuRow(stringResource(R.string.safety_number), onSafetyNumber) }
-        if (state.isGroup && state.canAdd) row("add") { MenuRow(stringResource(R.string.add_member), onAddMember) }
-        if (state.isGroup && (state.admin || state.linkOn)) {
-            row("link") { MenuRow(stringResource(R.string.group_link), onGroupLink, stringResource(if (state.linkOn) R.string.on else R.string.off)) }
-        }
-        if (state.isGroup && state.pending > 0) row("pending") { MenuRow(stringResource(R.string.requests_and_invites), onPending, state.pending.toString()) }
-        if (state.isGroup && state.admin) row("announcements") { SwitchRow(stringResource(R.string.only_admins_send_switch), state.announcementsOnly, onAnnouncementsOnly) }
-        if (state.canLeave) row("leave") { ActionRow(stringResource(R.string.leave_group), { ask(leaveTitle, leave, state.title, onLeave) }) }
-        row("delete") { ActionRow(stringResource(R.string.delete_conversation), { ask(deleteTitle, delete, state.title, onDelete) }) }
-        if (state.members.isNotEmpty()) {
-            add(Entry("members", heading = true) { SectionHeading(pluralStringResource(R.plurals.group_size, state.members.size, state.members.size)) })
-            state.members.forEach { member ->
-                row(member.id) { EntryRow(member.name, if (member.id in state.admins) stringResource(R.string.admin) else null, onClick = { onMember(member.id) }) }
+    Screen(state.title, onBack, state.label) {
+        RowList(Modifier.weight(1f)) {
+            if (state.isGroup && state.canEdit) row("name") { MenuRow(stringResource(R.string.group_name), onRename, state.title) }
+            if (state.isGroup && (state.canEdit || state.description != null)) {
+                row("description") { MenuRow(stringResource(R.string.group_description), onDescription, state.description ?: stringResource(R.string.none)) }
+            }
+            row("mute") { SwitchRow(stringResource(R.string.mute), state.muted, onMute) }
+            row("pin") { SwitchRow(stringResource(R.string.pin), state.pinned, onPin) }
+            row("archive") { SwitchRow(stringResource(R.string.archive), state.archived, onArchive) }
+            row("block") { SwitchRow(stringResource(R.string.block), state.blocked, onBlock) }
+            row("timer") { SwitchRow(stringResource(R.string.disappearing_messages), state.timer != null, onTimerOn, enabled = state.canEdit) }
+            if (state.timer != null) row("duration") {
+                if (state.canEdit) MenuRow(stringResource(R.string.timer_duration), onTimer, state.timer)
+                else EntryRow(stringResource(R.string.timer_duration), state.timer)
+            }
+            if (!state.isGroup) row("safety") { MenuRow(stringResource(R.string.safety_number), onSafetyNumber) }
+            if (state.isGroup && state.canAdd) row("add") { MenuRow(stringResource(R.string.add_member), onAddMember) }
+            if (state.isGroup && (state.admin || state.linkOn)) {
+                row("link") { MenuRow(stringResource(R.string.group_link), onGroupLink, stringResource(if (state.linkOn) R.string.on else R.string.off)) }
+            }
+            if (state.isGroup && state.pending > 0) row("pending") { MenuRow(stringResource(R.string.requests_and_invites), onPending, state.pending.toString()) }
+            if (state.isGroup && state.admin) row("announcements") { SwitchRow(stringResource(R.string.only_admins_send_switch), state.announcementsOnly, onAnnouncementsOnly) }
+            if (state.canLeave) row("leave") { ActionRow(stringResource(R.string.leave_group), { ask(leaveTitle, leave, state.title, onLeave) }) }
+            row("delete") { ActionRow(stringResource(R.string.delete_conversation), { ask(deleteTitle, delete, state.title, onDelete) }) }
+            if (state.members.isNotEmpty()) {
+                heading("members") { pluralStringResource(R.plurals.group_size, state.members.size, state.members.size) }
+                state.members.forEach { member ->
+                    row(member.id) { EntryRow(member.name, if (member.id in state.admins) stringResource(R.string.admin) else null, onClick = { onMember(member.id) }) }
+                }
             }
         }
-    }
-    Screen(state.title, onBack, state.label) {
-        // As high as the rows of the settings, so that a person's fit on one page.
-        EntryList(rows, modifier = Modifier.weight(1f), rowHeight = 57.dp)
     }
 }
 
