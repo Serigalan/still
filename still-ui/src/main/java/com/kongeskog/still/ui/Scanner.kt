@@ -24,6 +24,8 @@
  *  - the preview is drawn in black and white, the square is a plain black and white frame
  *    with no dimming around it, and the "starting" spinner is a line of text;
  *  - no viewfinder, exact-match, torch or pinch-zoom controls; a read gives one haptic tick.
+ *
+ * Changed for Sotto, 2026: colours and type come from the Kompakt Kit.
  */
 package com.kongeskog.still.ui
 
@@ -53,7 +55,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,7 +69,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size as CSize
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -86,6 +86,9 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.detector.Detector
 import com.mudita.mmd.components.text.TextMMD
+import com.serigalan.kompakt.kit.Ink
+import com.serigalan.kompakt.kit.KitType
+import com.serigalan.kompakt.kit.Paper
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
@@ -263,10 +266,10 @@ fun QrScanner(
 
         if (!streaming) {
             Box(
-                modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxSize().background(Paper),
                 contentAlignment = Alignment.Center,
             ) {
-                TextMMD(text = starting, modifier = Modifier.padding(16.dp))
+                TextMMD(text = starting, modifier = Modifier.padding(16.dp), style = KitType.Body)
             }
         }
     }
@@ -319,8 +322,8 @@ private class Reader {
 private fun Square() {
     Canvas(modifier = Modifier.fillMaxSize()) {
         val rect = square(size)
-        drawRect(Color.Black, rect.topLeft, rect.size, style = Stroke(width = 6.dp.toPx()))
-        drawRect(Color.White, rect.topLeft, rect.size, style = Stroke(width = 2.dp.toPx()))
+        drawRect(Ink, rect.topLeft, rect.size, style = Stroke(width = 6.dp.toPx()))
+        drawRect(Paper, rect.topLeft, rect.size, style = Stroke(width = 2.dp.toPx()))
     }
 }
 
@@ -344,8 +347,8 @@ private fun FocusRing(position: Offset?, tick: Int, onFinished: () -> Unit) {
     }
     Canvas(modifier = Modifier.fillMaxSize()) {
         val r = 30.dp.toPx()
-        drawCircle(color = Color.Black, radius = r, center = position, style = Stroke(width = 7.dp.toPx()))
-        drawCircle(color = Color.White, radius = r, center = position, style = Stroke(width = 3.dp.toPx()))
+        drawCircle(color = Ink, radius = r, center = position, style = Stroke(width = 7.dp.toPx()))
+        drawCircle(color = Paper, radius = r, center = position, style = Stroke(width = 3.dp.toPx()))
     }
 }
 

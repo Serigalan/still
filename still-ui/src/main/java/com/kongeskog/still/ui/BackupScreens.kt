@@ -3,14 +3,11 @@ package com.kongeskog.still.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,7 +19,15 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.text.TextMMD
-import com.mudita.mmd.components.text_field.TextFieldMMD
+import com.serigalan.kompakt.kit.ButtonSize
+import com.serigalan.kompakt.kit.ChoiceRow
+import com.serigalan.kompakt.kit.EntryRow
+import com.serigalan.kompakt.kit.InputField
+import com.serigalan.kompakt.kit.KitType
+import com.serigalan.kompakt.kit.MenuRow
+import com.serigalan.kompakt.kit.PagedList
+import com.serigalan.kompakt.kit.PrimaryButton
+import com.serigalan.kompakt.kit.rememberPagedState
 
 /** How often backups are written on their own. */
 enum class BackupFrequency { Off, Daily, Weekly }
@@ -77,42 +82,39 @@ fun BackupScreen(
         BackupPage.Key -> stringResource(R.string.recovery_key_title)
     }
     Screen(title, onBack) {
-        PagedColumn(Modifier.fillMaxSize()) {
+        PagedList(rememberPagedState(page), inset = false) {
             when (page) {
                 BackupPage.Main -> {
                     if (!state.hasKey) {
-                        HelpText(stringResource(R.string.backup_no_key))
-                        return@PagedColumn
+                        Paragraph(stringResource(R.string.backup_no_key))
+                        return@PagedList
                     }
-                    HelpText(stringResource(R.string.backup_explain))
-                    NavRow(stringResource(R.string.backup_folder), state.folder ?: stringResource(R.string.backup_no_folder), onFolder)
-                    NavRow(stringResource(R.string.backup_frequency), frequencyLabel(state.frequency)) { onOpen(BackupPage.Frequency) }
-                    NavRow(stringResource(R.string.backup_keep), pluralStringResource(R.plurals.backups_kept, state.keep, state.keep)) { onOpen(BackupPage.Keep) }
-                    NavRow(stringResource(R.string.view_recovery_key)) { onOpen(BackupPage.Key) }
-                    ListRow(stringResource(R.string.last_backup), state.problem ?: state.last ?: stringResource(R.string.backup_never))
-                    TextMMD("", Modifier.padding(4.dp))
+                    Paragraph(stringResource(R.string.backup_explain))
+                    MenuRow(stringResource(R.string.backup_folder), onFolder, state.folder ?: stringResource(R.string.backup_no_folder))
+                    MenuRow(stringResource(R.string.backup_frequency), { onOpen(BackupPage.Frequency) }, frequencyLabel(state.frequency))
+                    MenuRow(stringResource(R.string.backup_keep), { onOpen(BackupPage.Keep) }, pluralStringResource(R.plurals.backups_kept, state.keep, state.keep))
+                    MenuRow(stringResource(R.string.view_recovery_key), { onOpen(BackupPage.Key) })
+                    EntryRow(stringResource(R.string.last_backup), state.problem ?: state.last ?: stringResource(R.string.backup_never))
+                    MenuRow(stringResource(R.string.restore_backup), onRestore)
                     PrimaryButton(
-                        stringResource(if (state.running) R.string.backup_running else R.string.create_backup),
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        stringResource(if (state.running) R.string.backup_running else R.string.create_backup), onBackUpNow,
+                        Modifier.acrossPage(),
                         enabled = state.folder != null && !state.running,
-                        onClick = onBackUpNow,
                     )
-                    TextMMD("", Modifier.padding(4.dp))
-                    NavRow(stringResource(R.string.restore_backup), onClick = onRestore)
                 }
                 BackupPage.Frequency -> BackupFrequency.entries.forEach { f ->
-                    ChoiceRow(frequencyLabel(f), state.frequency == f) { onFrequency(f) }
+                    ChoiceRow(frequencyLabel(f), state.frequency == f, { onFrequency(f) })
                 }
                 BackupPage.Keep -> BACKUP_KEEP_CHOICES.forEach { n ->
-                    ChoiceRow(pluralStringResource(R.plurals.backups_kept, n, n), state.keep == n) { onKeep(n) }
+                    ChoiceRow(pluralStringResource(R.plurals.backups_kept, n, n), state.keep == n, { onKeep(n) })
                 }
                 BackupPage.Key -> {
-                    HelpText(stringResource(R.string.recovery_key_explain))
+                    Paragraph(stringResource(R.string.recovery_key_explain))
                     var shown by remember { mutableStateOf(false) }
                     if (recoveryKey == null) {
-                        HelpText(stringResource(R.string.backup_no_key))
+                        Paragraph(stringResource(R.string.backup_no_key))
                     } else if (!shown) {
-                        PrimaryButton(stringResource(R.string.show_recovery_key), Modifier.fillMaxWidth().padding(16.dp)) { shown = true }
+                        PrimaryButton(stringResource(R.string.show_recovery_key), { shown = true }, Modifier.acrossPage(), ButtonSize.MEDIUM)
                     } else {
                         RecoveryKeyGrid(recoveryKey)
                     }
@@ -129,7 +131,7 @@ private fun RecoveryKeyGrid(key: String) {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         groups.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                row.forEach { TextMMD(it, style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace) }
+                row.forEach { TextMMD(it, style = KitType.BodyLarge, fontFamily = FontFamily.Monospace) }
             }
         }
     }
@@ -150,35 +152,33 @@ sealed interface RestoreUi {
 @Composable
 fun RestoreScreen(state: RestoreUi, onBack: () -> Unit, onPickFolder: () -> Unit, onRestore: (String) -> Unit, onDone: () -> Unit) {
     Screen(stringResource(R.string.restore), onBack) {
-        PagedColumn(Modifier.fillMaxSize()) {
+        PagedList(rememberPagedState(state::class), inset = false) {
             when (state) {
                 RestoreUi.PickFolder, RestoreUi.NoBackup -> {
-                    HelpText(stringResource(if (state == RestoreUi.NoBackup) R.string.restore_no_backup else R.string.restore_pick_folder))
-                    PrimaryButton(stringResource(R.string.choose_folder), Modifier.fillMaxWidth().padding(16.dp), onClick = onPickFolder)
+                    Paragraph(stringResource(if (state == RestoreUi.NoBackup) R.string.restore_no_backup else R.string.restore_pick_folder))
+                    PrimaryButton(stringResource(R.string.choose_folder), onPickFolder, Modifier.acrossPage())
                 }
                 is RestoreUi.EnterKey -> {
                     var key by remember { mutableStateOf("") }
-                    HelpText(stringResource(R.string.restore_enter_key, state.date))
-                    TextFieldMMD(
-                        value = key, onValueChange = { key = it.take(96) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp).padding(16.dp),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
-                        placeholder = { TextMMD(stringResource(R.string.recovery_key), style = MaterialTheme.typography.bodyLarge) },
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
+                    Paragraph(stringResource(R.string.restore_enter_key, state.date))
+                    InputField(
+                        stringResource(R.string.recovery_key), key, { key = it.take(96) },
+                        singleLine = false, keyboardType = KeyboardType.Ascii, autoCorrect = false,
+                        capitalization = KeyboardCapitalization.None, textStyle = KitType.Body.copy(fontFamily = FontFamily.Monospace),
                     )
                     val count = key.count { it.isLetterOrDigit() }
-                    TextMMD("$count/64", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
-                    state.error?.let { TextMMD(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
-                    PrimaryButton(stringResource(R.string.restore), Modifier.fillMaxWidth().padding(16.dp), enabled = count == 64) { onRestore(key) }
+                    TextMMD("$count/64", Modifier.padding(horizontal = 16.dp), style = KitType.Caption)
+                    state.error?.let { Problem(it) }
+                    PrimaryButton(stringResource(R.string.restore), { onRestore(key) }, Modifier.acrossPage(), enabled = count == 64)
                 }
-                is RestoreUi.Working -> HelpText(state.text)
+                is RestoreUi.Working -> Paragraph(state.text)
                 is RestoreUi.Done -> {
-                    HelpText(state.text)
-                    PrimaryButton(stringResource(R.string.done), Modifier.fillMaxWidth().padding(16.dp), onClick = onDone)
+                    Paragraph(state.text)
+                    PrimaryButton(stringResource(R.string.done), onDone, Modifier.acrossPage())
                 }
                 is RestoreUi.Failed -> {
-                    HelpText(state.text)
-                    PrimaryButton(stringResource(R.string.choose_folder), Modifier.fillMaxWidth().padding(16.dp), onClick = onPickFolder)
+                    Paragraph(state.text)
+                    PrimaryButton(stringResource(R.string.choose_folder), onPickFolder, Modifier.acrossPage())
                 }
             }
         }

@@ -62,10 +62,9 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
   becomes a chat of its own, synced at times you choose. Open tasks are listed nearest due
   first, with their date above and a box to tick them off; due tasks are bold. A new task
   arrives like a new message, and in lists you allow it, new tasks can be written from the
-  chat, on a page laid out like a new event in Mudita's Calendar, with a due day picked from a
-  month and a time if wanted. Tasks ticked off in the last 30 days stay viewable from the
-  chat's menu. Task chats can be pinned, archived and marked unread like any other, and you
-  can be notified when a task falls due
+  chat, on a page of its own, with a due day picked from a month and a time if wanted. Tasks
+  ticked off in the last 30 days stay viewable from the chat's menu. Task chats can be pinned,
+  archived and marked unread like any other, and you can be notified when a task falls due
 
 It looks and behaves like Mudita's own Messages app: white screen, no animation, plain rows.
 
@@ -84,9 +83,11 @@ It looks and behaves like Mudita's own Messages app: white screen, no animation,
 
 You need Rust (with the `aarch64-linux-android` target, plus `x86_64-linux-android` for the
 emulator), `boltffi`, JDK 17, the Android SDK (platform 35, build-tools 34, NDK 27.1), and
-Gradle 8.10.
+Gradle 8.10. The screens are made with the [Kompakt Kit](https://github.com/Serigalan/kompakt-kit),
+a git submodule: clone with `--recurse-submodules`, or fetch it afterwards as below.
 
 ```
+git submodule update --init
 (cd rust/crates/still-ffi && boltffi pack android --release)
 gradle assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
@@ -159,8 +160,10 @@ To update: raise the `libsignal` tag in `rust/Cargo.toml` (and `ringrtc-android`
 - [`signal-bridge/`](signal-bridge/README.md): thin Android shell over the Rust core
   (foreground service, Android Keystore key wrapping, wake locks, and RingRTC calls).
   `SignalClient` is the only class the rest of the app uses.
-- [`still-ui/`](still-ui/README.md): the screens, in Jetpack Compose with Mudita's
-  [MMD](https://github.com/mudita/MMD) components.
+- [`still-ui/`](still-ui/README.md): the screens, in Jetpack Compose.
+- [`kompakt-kit/`](https://github.com/Serigalan/kompakt-kit): the building blocks of the screens
+  (header, rows, pages, buttons, fields, sheets, type and icons), a submodule shared with other
+  apps for the Kompakt. It builds on Mudita's [MMD](https://github.com/mudita/MMD) components.
 - [`app/`](app/README.md): the activity, navigation, and in-memory media viewing and playback.
 - [`tools/`](tools/README.md): release APK signing (`release-apk.sh`) and the desktop QR linking helper.
 
@@ -183,8 +186,9 @@ notes. Rust heap memory is zeroed on free via `zeroizing-alloc`.
 
 GPL-3.0; see `LICENSE`. Sotto builds on Signal's [libsignal](https://github.com/signalapp/libsignal)
 and [RingRTC](https://github.com/signalapp/ringrtc) (AGPL-3.0), `sqlite3mc` (MIT), BoltFFI,
-and `zeroizing-alloc` (MIT/Apache-2.0), with protocol flow originally adapted from
-[signal-cli](https://github.com/AsamK/signal-cli) (GPL-3.0).
+`zeroizing-alloc` (MIT/Apache-2.0) and the Kompakt Kit (Apache-2.0; see its
+[NOTICE](https://github.com/Serigalan/kompakt-kit/blob/main/NOTICE)), with protocol flow
+originally adapted from [signal-cli](https://github.com/AsamK/signal-cli) (GPL-3.0).
 
 "Signal" is a trademark of Signal Technology Foundation. "Mudita" and "Kompakt" are
 trademarks of Mudita.

@@ -1,29 +1,17 @@
 package com.kongeskog.still.ui
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import android.util.LruCache
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.withContext
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,72 +30,105 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mudita.mmd.components.buttons.OutlinedButtonMMD
-import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
-import com.mudita.mmd.components.text_field.TextFieldDefaultsMMD
-import com.mudita.mmd.components.text_field.TextFieldMMD
+import com.serigalan.kompakt.kit.ActionRow
+import com.serigalan.kompakt.kit.ButtonSize
+import com.serigalan.kompakt.kit.CheckMark
+import com.serigalan.kompakt.kit.ChoiceRow
+import com.serigalan.kompakt.kit.ConversationRow
+import com.serigalan.kompakt.kit.EmptyState
+import com.serigalan.kompakt.kit.EntryRow
+import com.serigalan.kompakt.kit.FolderRow
+import com.serigalan.kompakt.kit.GlyphButton
+import com.serigalan.kompakt.kit.Glyphs
+import com.serigalan.kompakt.kit.HeaderAction
+import com.serigalan.kompakt.kit.Ink
+import com.serigalan.kompakt.kit.InputField
+import com.serigalan.kompakt.kit.KitType
+import com.serigalan.kompakt.kit.ListRow
+import com.serigalan.kompakt.kit.MenuRow
+import com.serigalan.kompakt.kit.PagedList
+import com.serigalan.kompakt.kit.PagedRows
+import com.serigalan.kompakt.kit.Paper
+import com.serigalan.kompakt.kit.PrimaryButton
+import com.serigalan.kompakt.kit.RadioMark
+import com.serigalan.kompakt.kit.Rule
+import com.serigalan.kompakt.kit.SecondaryButton
+import com.serigalan.kompakt.kit.SectionHeading
+import com.serigalan.kompakt.kit.StatusLine
+import com.serigalan.kompakt.kit.SwitchRow
+import com.serigalan.kompakt.kit.rememberPagedState
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ThreadItem(
     val id: Long, val title: String, val snippet: String, val time: String, val unread: Int, val pinned: Boolean = false,
@@ -115,8 +136,7 @@ data class ThreadItem(
     val request: Boolean = false,
 )
 
-/** The conversation list, laid out like the list in Messages. */
-@OptIn(ExperimentalFoundationApi::class)
+/** The conversation list. */
 @Composable
 fun ConversationListScreen(
     threads: List<ThreadItem>, status: String?, onOpen: (Long) -> Unit, onNew: () -> Unit, onSettings: () -> Unit, onSearch: () -> Unit = {},
@@ -129,96 +149,39 @@ fun ConversationListScreen(
     /** A long press on a conversation: what can be done with it. */
     onLongPress: (Long) -> Unit = {},
 ) {
-    val haptics = LocalHapticFeedback.current
-    Screen(if (onBack != null) stringResource(R.string.archived) else stringResource(R.string.chats), onBack, actions = {
-        if (onBack == null) {
-            BarAction(Icons.Search, stringResource(R.string.search), onSearch)
-            BarAction(Icons.Settings, stringResource(R.string.settings), onSettings)
-            BarPrimary(Icons.Plus, stringResource(R.string.new_message), onNew)
-        }
-    }) {
-        Column(Modifier.weight(1f).fillMaxWidth()) {
-            if (threads.isEmpty() && archived == 0) {
-                // A new account's first screen: say why it is empty and where to start.
-                TextMMD(stringResource(R.string.no_conversations_yet_tap_to_write_to_som), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-            }
-            // Paged like Messages: whole rows a page at a time, with its bar on the right.
+    val actions = if (onBack != null) emptyList() else listOf(
+        HeaderAction(Glyphs.Search, stringResource(R.string.search), onClick = onSearch),
+        HeaderAction(Glyphs.Settings, stringResource(R.string.settings), onClick = onSettings),
+        HeaderAction(Glyphs.Add, stringResource(R.string.new_message), style = HeaderAction.Style.FILLED, onClick = onNew),
+    )
+    val request = stringResource(R.string.request_label)
+    Screen(stringResource(if (onBack != null) R.string.archived else R.string.chats), onBack, actions = actions) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             val rows = threads.size + if (archived > 0) 1 else 0
-            PagedRows(rows, 72.dp, Modifier.fillMaxSize(), key = { threads.getOrNull(it)?.id ?: "archived" }) { i, besideBar ->
-                // Beside the page bar the row runs up to it, as in Messages.
-                val end = if (besideBar) 0.dp else 16.dp
-                if (i == threads.size) {
-                    Box(Modifier.fillMaxSize()) {
-                        Row(
-                            Modifier.fillMaxSize().clickable(onClick = onArchived).padding(start = 16.dp, end = end),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                TextMMD(stringResource(R.string.archived), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-                                TextMMD("$archived", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                            }
-                            Icon(Icons.Chevron, null, Modifier.size(24.dp))
-                        }
-                        Box(Modifier.align(Alignment.BottomStart)) { DottedDivider(end) }
-                    }
-                    return@PagedRows
-                }
-                val thread = threads[i]
-                val unread = thread.unread > 0
-                Box(Modifier.fillMaxSize()) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .combinedClickable(
-                                onClick = { onOpen(thread.id) },
-                                onLongClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLongPress(thread.id)
-                                },
-                            )
-                            .padding(start = 16.dp, end = end),
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextMMD(
-                                thread.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            // Unread is a solid dot and a bold preview, never a colour.
-                            if (unread) Box(Modifier.padding(end = 6.dp).size(10.dp).background(Color.Black, CircleShape))
-                            TextMMD(thread.time, style = MaterialTheme.typography.bodySmall)
-                        }
-                        val snippet = if (thread.request) "${stringResource(R.string.request_label)} · ${thread.snippet}" else thread.snippet
-                        TextMMD(
-                            snippet, style = MaterialTheme.typography.bodyMedium, fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    // Pinned conversations come first; a solid rule closes them off from the rest.
-                    Box(Modifier.align(Alignment.BottomStart)) {
-                        if (thread.pinned && threads.getOrNull(i + 1)?.pinned != true) {
-                            HorizontalDividerMMD(Modifier.padding(start = 16.dp, end = end), thickness = 3.dp)
-                        } else {
-                            DottedDivider(end)
-                        }
-                    }
+            if (rows == 0) {
+                // A new account's first screen: say why it is empty and where to start.
+                if (onBack == null) EmptyState(stringResource(R.string.no_conversations_yet_tap_to_write_to_som))
+                return@Box
+            }
+            PagedRows(rows, key = { threads.getOrNull(it)?.id ?: "archived" }) { i ->
+                val thread = threads.getOrNull(i)
+                if (thread == null) {
+                    FolderRow(stringResource(R.string.archived), "$archived", onArchived)
+                } else {
+                    ConversationRow(
+                        title = thread.title,
+                        text = if (thread.request) "$request · ${thread.snippet}" else thread.snippet,
+                        time = thread.time,
+                        onClick = { onOpen(thread.id) },
+                        unread = thread.unread > 0,
+                        onLongClick = { onLongPress(thread.id) },
+                        // Pinned conversations come first; a solid rule closes them off from the rest.
+                        ruleBelow = thread.pinned && threads.getOrNull(i + 1)?.pinned != true,
+                    )
                 }
             }
         }
-        if (status != null) {
-            HorizontalDividerMMD()
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .then(if (onStatusClick != null) Modifier.clickable(onClick = onStatusClick) else Modifier)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextMMD(status, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (onStatusClick != null) Icon(Icons.Chevron, null, Modifier.size(20.dp))
-            }
-        }
+        if (status != null) StatusLine(status, onStatusClick)
     }
 }
 
@@ -344,11 +307,9 @@ fun ConversationScreen(
     var holdTop by remember(conversationKey) { mutableStateOf<Long?>(null) }
     // Hidden until it is first placed, so that e-ink draws it once, where it belongs.
     var placed by remember(conversationKey) { mutableStateOf(false) }
-    // Laid out from the bottom: forward, down the screen, is towards newer messages.
-    PagedByKeys(list, reversed = true, onTurn = { holding = false })
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    // A tap on the messages closes the keyboard; a drag still scrolls.
+    // A tap on the messages closes the keyboard; a swipe still turns the page.
     val dismissKeyboard = {
         keyboard?.hide()
         focus.clearFocus()
@@ -436,40 +397,30 @@ fun ConversationScreen(
     val mention = if (composerFocused && onSend != null && recording == null && mentionable.isNotEmpty()) mentionQuery(field) else null
     val candidates = mention?.let { mentionMatches(mentionable, it.text) }.orEmpty()
 
-    Screen(title, onBack, label, onTitle = onDetails, actions = {
-        if (onCall != null) BarAction(Icons.Phone, stringResource(R.string.call), onCall)
-        BarAction(Icons.More, stringResource(R.string.details), onDetails)
-    }) {
+    val actions = listOfNotNull(
+        onCall?.let { HeaderAction(Glyphs.Phone, stringResource(R.string.call), onClick = it) },
+        HeaderAction(Glyphs.More, stringResource(R.string.details), onClick = onDetails),
+    )
+    Screen(title, onBack, label, onTitle = onDetails, actions = actions) {
         if (activeGroupCallCount > 0 && onJoinGroupCall != null) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .heightIn(min = 56.dp)
                     .clickable(onClick = onJoinGroupCall)
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Phone, null, Modifier.size(22.dp))
+                Icon(Glyphs.Phone, null, Modifier.size(24.dp))
                 Spacer(Modifier.width(10.dp))
                 TextMMD(
-                    stringResource(R.string.group_call_active, activeGroupCallCount),
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    stringResource(R.string.group_call_active, activeGroupCallCount), Modifier.weight(1f),
+                    style = KitType.Heading, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier
-                        .border(2.dp, Color.Black, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    TextMMD(stringResource(R.string.join), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                }
+                InlineButton(stringResource(R.string.join), onJoinGroupCall)
             }
-            HorizontalDividerMMD(thickness = 2.dp)
+            Rule(thickness = 2.dp)
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             if (messages.isEmpty()) {
@@ -480,7 +431,7 @@ fun ConversationScreen(
                         .fillMaxSize()
                         .graphicsLayer { alpha = if (placed) 1f else 0f }
                         .then(tapToDismiss)
-                        .pagedSwipe(list, reversed = true, onTurn = { holding = false }),
+                        .chatPages(list, onTurn = { holding = false }),
                     state = list,
                     // Laid out from the newest message up, so that it stays in view when the keyboard
                     // opens, a photo finishes loading or a reaction arrives.
@@ -515,7 +466,7 @@ fun ConversationScreen(
                     if (onLoadEarlier != null) {
                         item(key = "earlier") {
                             Box(Modifier.fillMaxWidth().height(48.dp).clickable(onClick = onLoadEarlier), contentAlignment = Alignment.Center) {
-                                TextMMD(stringResource(R.string.load_earlier), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                TextMMD(stringResource(R.string.load_earlier), style = KitType.Heading)
                             }
                         }
                     }
@@ -530,36 +481,36 @@ fun ConversationScreen(
                 }
             }
         }
-        HorizontalDividerMMD()
+        Rule()
         if (onRequest != null) {
             RequestBar(title, onRequest)
         } else if (groupBar != null) {
             GroupBarView(groupBar, onGroupBar)
         } else if (onSend == null) {
             Box(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
-                TextMMD(stringResource(R.string.sending_is_off_in_settings), style = MaterialTheme.typography.bodyMedium)
+                TextMMD(stringResource(R.string.sending_is_off_in_settings), style = KitType.BodySmall)
             }
         } else {
             val banner = if (editing != null) stringResource(R.string.editing) else replyingTo
             if (banner != null) {
                 Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(2.dp).height(28.dp).background(Color.Black))
-                    TextMMD(banner, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    BarAction(Icons.Close, stringResource(R.string.cancel), if (editing != null) onCancelEdit else onCancelReply)
+                    Box(Modifier.width(2.dp).height(28.dp).background(Ink))
+                    TextMMD(banner, Modifier.weight(1f).padding(start = 8.dp), style = KitType.BodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    GlyphButton(Glyphs.Close, stringResource(R.string.cancel), if (editing != null) onCancelEdit else onCancelReply, outlined = false)
                 }
             }
             if (recording != null) {
                 // Recording takes the composer's place; only the digits change while it runs.
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextMMD(stringResource(R.string.recording, recording.elapsed), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                    SquareButton(Icons.Close, stringResource(R.string.discard), onRecordCancel)
-                    SquareButton(Icons.Send, stringResource(R.string.send_voice_note), onRecordSend)
+                    TextMMD(stringResource(R.string.recording, recording.elapsed), Modifier.weight(1f), style = KitType.Body)
+                    GlyphButton(Glyphs.Close, stringResource(R.string.discard), onRecordCancel)
+                    GlyphButton(Glyphs.Send, stringResource(R.string.send_voice_note), onRecordSend)
                 }
             } else {
                 Composer(conversationKey, field, { field = it }, { composerFocused = it }, onDraft, editing, enterSends, onTyping, onAttach, onRecord, onSend)
             }
         }
-        HorizontalDividerMMD()
+        Rule()
     }
 }
 
@@ -567,29 +518,33 @@ fun ConversationScreen(
 enum class RequestChoice { Accept, Block, Delete }
 
 /**
- * The answer to a message request, where the composer would be. Blocking and deleting take a
- * second tap, since neither can be taken back here.
+ * The answer to a message request, where the composer would be. Blocking and deleting are asked
+ * about first, since neither can be taken back here.
  */
 @Composable
 private fun RequestBar(name: String, onAnswer: (RequestChoice) -> Unit) {
-    var confirming by remember(name) { mutableStateOf<RequestChoice?>(null) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextMMD(stringResource(R.string.request_title, name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        TextMMD(stringResource(R.string.request_hint), style = MaterialTheme.typography.bodyMedium)
+    val ask = rememberAsk()
+    val block = stringResource(R.string.request_block)
+    val blockTitle = stringResource(R.string.ask_block, name)
+    val delete = stringResource(R.string.request_delete)
+    val deleteTitle = stringResource(R.string.ask_delete_conversation)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextMMD(stringResource(R.string.request_title, name), style = KitType.Name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        TextMMD(stringResource(R.string.request_hint), style = KitType.BodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                RequestChoice.Block to (R.string.request_block to R.string.request_block_confirm),
-                RequestChoice.Delete to (R.string.request_delete to R.string.request_delete_confirm),
-            ).forEach { (choice, labels) ->
-                val sure = confirming == choice
-                val text = stringResource(if (sure) labels.second else labels.first)
-                val tap = { if (sure) onAnswer(choice) else confirming = choice }
-                if (sure) PrimaryButton(text, Modifier.weight(1f), onClick = tap) else SecondaryButton(text, Modifier.weight(1f), onClick = tap)
-            }
+            InlineButton(block, { ask(blockTitle, block) { onAnswer(RequestChoice.Block) } }, Modifier.weight(1f).height(48.dp))
+            InlineButton(delete, { ask(deleteTitle, delete, name) { onAnswer(RequestChoice.Delete) } }, Modifier.weight(1f).height(48.dp))
         }
-        PrimaryButton(stringResource(R.string.request_accept), Modifier.fillMaxWidth()) { onAnswer(RequestChoice.Accept) }
+        PrimaryButton(stringResource(R.string.request_accept), { onAnswer(RequestChoice.Accept) }, Modifier.fillMaxWidth(), ButtonSize.MEDIUM)
     }
 }
+
+/** A name above a message, a date between them: the smallest type, bold. */
+internal val SmallBold = KitType.Caption.copy(lineHeight = 18.sp, fontWeight = FontWeight.Bold)
+
+/** The text of messages and of tasks shown as messages: the kit's running text, or a size larger. */
+internal fun messageStyle(largeText: Boolean): TextStyle =
+    if (largeText) KitType.Body.copy(fontSize = 25.sp, lineHeight = 30.sp) else KitType.Body
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -606,11 +561,10 @@ private fun Bubble(
     onVoiceSpeed: () -> Unit = {},
     onShowOnMap: ((GeoPoint) -> Unit)? = null,
 ) {
-    val style = if (largeText) MaterialTheme.typography.titleLarge.copy(lineHeight = 30.sp, fontWeight = FontWeight.Normal)
-    else MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp, letterSpacing = 0.2.sp)
+    val style = messageStyle(largeText)
     if (item.system) {
         Box(Modifier.fillMaxWidth().padding(top = topGap), contentAlignment = Alignment.Center) {
-            TextMMD(item.body, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+            TextMMD(item.body, style = SmallBold, textAlign = TextAlign.Center)
         }
         return
     }
@@ -647,13 +601,13 @@ private fun Bubble(
         horizontalAlignment = if (item.outgoing) Alignment.End else Alignment.Start,
     ) {
         if (showSender && !item.outgoing && item.sender != null && !item.groupedWithPrev) {
-            TextMMD(item.sender, Modifier.padding(start = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+            TextMMD(item.sender, Modifier.padding(start = 4.dp, bottom = 4.dp), style = SmallBold)
         }
         // Direction is carried by border weight and corner, never by fill.
         // Long-press anywhere on a bubble (text, photo, voice note, or file) vibrates and opens message actions.
         Column(
             Modifier
-                .border(if (item.outgoing) 2.dp else 1.dp, Color.Black, shape)
+                .border(if (item.outgoing) 2.dp else 1.dp, Ink, shape)
                 .combinedClickable(onClick = onDismissKeyboard, onLongClick = openMessage)
                 .padding(10.dp, 8.dp),
         ) {
@@ -672,8 +626,8 @@ private fun Bubble(
                             } else Modifier,
                         ),
                 ) {
-                    Box(Modifier.width(2.dp).fillMaxHeight().background(Color.Black))
-                    TextMMD(item.quote, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.width(2.dp).fillMaxHeight().background(Ink))
+                    TextMMD(item.quote, Modifier.padding(start = 8.dp), style = KitType.BodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (item.viewOnce != null) ViewOnceItem(item.viewOnce, onViewOnce)
@@ -694,12 +648,12 @@ private fun Bubble(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val icon = when (file.type) {
-                            AttachmentType.Voice -> if (playing == file.id) Icons.Stop else Icons.Play
-                            AttachmentType.Photo -> Icons.Attach
-                            AttachmentType.File -> Icons.File
+                            AttachmentType.Voice -> if (playing == file.id) Glyphs.Stop else Glyphs.Play
+                            AttachmentType.Photo -> Glyphs.Picture
+                            AttachmentType.File -> Glyphs.File
                         }
                         Icon(icon, null, Modifier.size(28.dp))
-                        TextMMD(file.label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TextMMD(file.label, Modifier.padding(start = 8.dp), style = KitType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -713,24 +667,10 @@ private fun Bubble(
             }
             if (item.callLinkUrl != null && onOpenCallLink != null) {
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .border(2.dp, Color.Black, RoundedCornerShape(8.dp))
-                        .clickable { onOpenCallLink(item.callLinkUrl) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Phone, null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    TextMMD(
-                        stringResource(if (item.callLinkActive) R.string.return_to_call else R.string.join_call),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                InlineButton(
+                    stringResource(if (item.callLinkActive) R.string.return_to_call else R.string.join_call),
+                    { onOpenCallLink(item.callLinkUrl) }, Modifier.fillMaxWidth(), Glyphs.Phone,
+                )
             }
             if (item.poll != null) PollOptions(item.poll, style, onVote = { onVote(item.id, it) }, onVotes = { onPollVotes(item.id) }, onLongClick = openMessage)
         }
@@ -738,21 +678,21 @@ private fun Bubble(
             Spacer(Modifier.height(4.dp))
             Box(
                 Modifier
-                    .border(1.dp, Color.Black, RoundedCornerShape(12.dp))
+                    .border(1.dp, Ink, RoundedCornerShape(12.dp))
                     .combinedClickable(onClick = onDismissKeyboard, onLongClick = openMessage)
                     .padding(8.dp, 2.dp),
             ) {
-                TextMMD(item.reactions, style = MaterialTheme.typography.bodyMedium)
+                TextMMD(item.reactions, style = KitType.BodySmall)
             }
         }
         if (item.footer.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             if (item.failed) {
                 Box(Modifier.height(48.dp).clickable { onRetry(item.id) }.padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) {
-                    TextMMD(item.footer, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                    TextMMD(item.footer, style = KitType.Heading)
                 }
             } else {
-                TextMMD(item.footer, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall)
+                TextMMD(item.footer, Modifier.padding(horizontal = 4.dp), style = KitType.Caption)
             }
         }
     }
@@ -778,7 +718,7 @@ private fun VoiceNote(
             .semantics(mergeDescendants = true) { contentDescription = spoken },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (playing) Icons.Stop else Icons.Play, null, Modifier.size(28.dp))
+        Icon(if (playing) Glyphs.Stop else Glyphs.Play, null, Modifier.size(28.dp))
         // Only the bar needs a set width; at rest the name and its length take what they need.
         Column(Modifier.padding(start = 8.dp).then(if (playing) Modifier.width(VOICE_BAR_WIDTH) else Modifier)) {
             if (playing) {
@@ -786,30 +726,19 @@ private fun VoiceNote(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     val factor = speedLabel(speed)
                     val spokenSpeed = stringResource(R.string.voice_speed, factor)
-                    Box(
-                        Modifier
-                            .heightIn(min = 36.dp)
-                            .widthIn(min = 52.dp)
-                            .border(2.dp, Color.Black, RoundedCornerShape(8.dp))
-                            .clickable(onClick = onSpeed)
-                            .semantics { contentDescription = spokenSpeed }
-                            .padding(horizontal = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        TextMMD("$factor×", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
+                    SecondaryButton("$factor×", onSpeed, Modifier.widthIn(min = 52.dp), ButtonSize.SMALL, description = spokenSpeed)
                     Spacer(Modifier.weight(1f))
-                    TextMMD("${clock(at)}/${clock(length)}", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                    TextMMD("${clock(at)}/${clock(length)}", style = KitType.Body, maxLines = 1)
                 }
-                Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(6.dp).border(1.dp, Color.Black)) {
-                    if (at > 0 && length > 0) Box(Modifier.fillMaxHeight().fillMaxWidth(at.toFloat() / length).background(Color.Black))
+                Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(6.dp).border(1.dp, Ink)) {
+                    if (at > 0 && length > 0) Box(Modifier.fillMaxHeight().fillMaxWidth(at.toFloat() / length).background(Ink))
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextMMD(file.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextMMD(file.label, Modifier.weight(1f, fill = false), style = KitType.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // The length in a frame, so it reads as a figure of its own beside the name.
-                    Box(Modifier.padding(start = 8.dp).border(1.dp, Color.Black, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp)) {
-                        TextMMD(clock(length), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    Box(Modifier.padding(start = 8.dp).border(1.dp, Ink, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+                        TextMMD(clock(length), style = KitType.BodySmall, maxLines = 1)
                     }
                 }
             }
@@ -848,7 +777,7 @@ private fun PollOptions(poll: PollUi, style: TextStyle, onVote: (Int) -> Unit, o
         poll.allowMultiple -> R.string.poll_select_several
         else -> R.string.poll_select_one
     }
-    TextMMD(stringResource(caption), style = MaterialTheme.typography.bodySmall)
+    TextMMD(stringResource(caption), Modifier.padding(top = 2.dp), style = KitType.Caption.copy(lineHeight = 18.sp))
     poll.options.forEachIndexed { position, option ->
         Row(
             Modifier
@@ -857,12 +786,12 @@ private fun PollOptions(poll: PollUi, style: TextStyle, onVote: (Int) -> Unit, o
                 .combinedClickable(onClick = { if (poll.canVote) onVote(position) }, onLongClick = onLongClick),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                if (option.chosen) Icons.Chosen else Icons.Choice,
-                if (option.chosen) stringResource(R.string.selected) else null,
-                Modifier.size(24.dp),
-            )
-            TextMMD(option.text, Modifier.weight(1f).padding(horizontal = 8.dp), style = style)
+            // A circle where one option can be chosen, a box where several can.
+            val chosen = stringResource(if (option.chosen) R.string.selected else R.string.not_selected)
+            Box(Modifier.width(26.dp).semantics { contentDescription = chosen }, contentAlignment = Alignment.CenterStart) {
+                if (poll.allowMultiple) CheckMark(option.chosen) else RadioMark(option.chosen)
+            }
+            TextMMD(option.text, Modifier.weight(1f).padding(horizontal = 10.dp), style = style)
             TextMMD("${option.votes}", style = style, fontWeight = FontWeight.Bold)
         }
     }
@@ -870,15 +799,10 @@ private fun PollOptions(poll: PollUi, style: TextStyle, onVote: (Int) -> Unit, o
     // As in Signal: nothing to open before the first vote, and "results" once the poll is over.
     if (poll.options.none { it.votes > 0 }) {
         Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
-            TextMMD(stringResource(R.string.poll_no_votes), style = MaterialTheme.typography.bodyMedium)
+            TextMMD(stringResource(R.string.poll_no_votes), style = KitType.BodySmall)
         }
     } else {
-        OutlinedButtonMMD(onVotes, Modifier.fillMaxWidth().height(48.dp)) {
-            TextMMD(
-                stringResource(if (poll.ended) R.string.poll_view_results else R.string.poll_view_votes),
-                style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1,
-            )
-        }
+        InlineButton(stringResource(if (poll.ended) R.string.poll_view_results else R.string.poll_view_votes), onVotes, Modifier.fillMaxWidth())
     }
 }
 
@@ -905,34 +829,25 @@ private fun mentionMatches(names: List<String>, query: String): List<String> {
 }
 
 /**
- * The members an "@" can mention, over the newest messages just above the composer. Drawn for
- * e-ink like Mudita's lists: black on white, dotted rules between rows, no shadow or animation,
- * rows a finger high. At most four rows, and never more than the room the keyboard leaves.
+ * The members an "@" can mention, over the newest messages just above the composer: rows a
+ * finger high, at most four of them, and never more than the room the keyboard leaves.
  */
 @Composable
-private fun MentionPicker(names: List<String>, room: androidx.compose.ui.unit.Dp, modifier: Modifier, onPick: (String) -> Unit) {
-    val rows = names.size.coerceAtMost(4)
-    Column(modifier.fillMaxWidth().background(Color.White)) {
+private fun MentionPicker(names: List<String>, room: Dp, modifier: Modifier, onPick: (String) -> Unit) {
+    val wanted = MENTION_ROW * names.size.coerceAtMost(4)
+    Column(modifier.fillMaxWidth().background(Paper)) {
         // Set off from the messages, unless it fills their room: the header's rule is there already.
-        if (56.dp * rows + 1.dp * rows < room) HorizontalDividerMMD()
-        PagedColumn(Modifier.fillMaxWidth().heightIn(max = 224.dp), keys = false) {
-            names.forEachIndexed { index, name ->
-                if (index > 0) DottedDivider()
-                Row(
-                    Modifier.fillMaxWidth().height(56.dp).clickable { onPick(name) }.padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextMMD("@", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    TextMMD(
-                        name, Modifier.weight(1f).padding(start = 8.dp),
-                        style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
+        if (wanted + 3.dp < room) Rule()
+        PagedRows(names.size, Modifier.height(minOf(wanted, room)), rowHeight = MENTION_ROW, key = { names[it] }) { i ->
+            ListRow(Modifier.clickable { onPick(names[i]) }) {
+                TextMMD("@", style = KitType.Title)
+                TextMMD(names[i], Modifier.weight(1f).padding(start = 8.dp), style = KitType.Name, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
+
+private val MENTION_ROW = 56.dp
 
 @Composable
 private fun Composer(
@@ -964,38 +879,41 @@ private fun Composer(
             justOpened = false
         }
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarAction(Icons.PlusCircle, stringResource(R.string.attach), onAttach)
-        // Pulled left: the field's own 16dp inset on top of the button's margin left the cursor adrift.
-        Box(Modifier.weight(1f).offset(x = (-10).dp), contentAlignment = Alignment.CenterStart) {
-            TextFieldMMD(
-                value = field,
-                onValueChange = {
-                    onField(it)
-                    // One "started" per burst of typing, one "stopped" when the field empties.
-                    if (it.text.isNotEmpty() != typing) {
-                        typing = it.text.isNotEmpty()
-                        onTyping(typing)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().onFocusChanged {
-                    focused = it.isFocused
-                    onFocused(it.isFocused)
-                },
-                textStyle = MaterialTheme.typography.bodyLarge,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = if (enterSends) ImeAction.Send else ImeAction.Default,
-                ),
-                keyboardActions = KeyboardActions(onSend = { send() }),
-                maxLines = 4,
-                // Borderless, like Messages: the rules above and below already bound the composer.
-                colors = TextFieldDefaultsMMD.colors(focusedIndicatorColor = Color.White, unfocusedIndicatorColor = Color.White),
-            )
-            if (justOpened && !focused && draft.isEmpty()) DrawnCursor()
-        }
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        GlyphButton(Glyphs.AddCircle, stringResource(R.string.attach), onAttach, outlined = false)
+        // No line of its own: the rules above and below already bound the composer, as in Messages.
+        BasicTextField(
+            value = field,
+            onValueChange = {
+                onField(it)
+                // One "started" per burst of typing, one "stopped" when the field empties.
+                if (it.text.isNotEmpty() != typing) {
+                    typing = it.text.isNotEmpty()
+                    onTyping(typing)
+                }
+            },
+            modifier = Modifier.weight(1f).padding(horizontal = 6.dp).onFocusChanged {
+                focused = it.isFocused
+                onFocused(it.isFocused)
+            },
+            textStyle = KitType.Body,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences,
+                imeAction = if (enterSends) ImeAction.Send else ImeAction.Default,
+            ),
+            keyboardActions = KeyboardActions(onSend = { send() }),
+            maxLines = 4,
+            cursorBrush = SolidColor(Ink),
+            decorationBox = { inner ->
+                Box(Modifier.heightIn(min = 48.dp).padding(vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+                    inner()
+                    if (justOpened && !focused && draft.isEmpty()) DrawnCursor()
+                }
+            },
+        )
         // An empty field offers a voice note instead, as Signal does.
-        if (draft.isEmpty()) SquareButton(Icons.Mic, stringResource(R.string.record_voice_note), onRecord) else SquareButton(Icons.Send, stringResource(R.string.send), send)
+        if (draft.isEmpty()) GlyphButton(Glyphs.Mic, stringResource(R.string.record_voice_note), onRecord)
+        else GlyphButton(Glyphs.Send, stringResource(R.string.send), send)
     }
 }
 
@@ -1076,7 +994,7 @@ fun PhotoScreen(path: String, onBack: () -> Unit) {
     }
 }
 
-/** Matches the text field's own cursor. Takes no touches, so a tap reaches the field below. */
+/** Looks like the text field's own cursor. Takes no touches, so a tap reaches the field. */
 @Composable
 private fun DrawnCursor() {
     var on by remember { mutableStateOf(true) }
@@ -1086,7 +1004,7 @@ private fun DrawnCursor() {
             on = !on
         }
     }
-    if (on) Box(Modifier.padding(start = 16.dp).size(2.dp, 25.dp).background(Color.Black))
+    if (on) Box(Modifier.size(2.dp, 25.dp).background(Ink))
 }
 
 data class MessageActionsUi(
@@ -1108,7 +1026,9 @@ data class MessageActionsUi(
     val canForward: Boolean = false,
 )
 
-/** What can be done with one message. A full screen, not a pop-up: overlays ghost on this display. */
+private val REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+
+/** What can be done with one message, on a page of its own. */
 @Composable
 fun MessageScreen(
     state: MessageActionsUi,
@@ -1126,36 +1046,43 @@ fun MessageScreen(
     onInfo: () -> Unit = {},
     onForward: () -> Unit = {},
 ) {
-    // Ending a poll asks once more in the same row, as deleting a conversation does.
-    var ending by remember { mutableStateOf(false) }
-    // A long list of actions pages with the volume keys like any other.
+    val endPoll = askToEndPoll(state.body, onEndPoll)
     Screen(stringResource(R.string.message), onBack, label = listOfNotNull(state.sent, state.status).joinToString(" · ")) {
-      PagedColumn(Modifier.fillMaxSize()) {
-        TextMMD(state.body, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge, maxLines = 4, overflow = TextOverflow.Ellipsis)
-        HorizontalDividerMMD(thickness = 1.dp)
-        if (state.canWrite) {
-            Row(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf("👍", "❤️", "😂", "😮", "😢", "🙏").forEach { emoji ->
-                    Box(Modifier.weight(1f).fillMaxHeight().clickable { onReact(emoji) }, contentAlignment = Alignment.Center) {
-                        TextMMD(emoji, style = MaterialTheme.typography.headlineLarge)
+        PagedList(rememberPagedState(), inset = false) {
+            ListRow {
+                TextMMD(state.body, Modifier.weight(1f).padding(vertical = 4.dp), style = KitType.Body, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+            if (state.canWrite) {
+                ListRow(minHeight = 72.dp) {
+                    REACTIONS.forEach { emoji ->
+                        Box(Modifier.weight(1f).height(56.dp).clickable { onReact(emoji) }, contentAlignment = Alignment.Center) {
+                            TextMMD(emoji, style = KitType.TitleLarge)
+                        }
                     }
                 }
+                ActionRow(stringResource(R.string.reply), onReply, Glyphs.Reply)
             }
-            DottedDivider()
-            ListRow(stringResource(R.string.reply), onClick = onReply) { Icon(Icons.Reply, null, Modifier.size(24.dp)) }
+            if (state.canEdit) ActionRow(stringResource(R.string.edit), onEdit)
+            if (state.canEndPoll) ActionRow(stringResource(R.string.end_poll), endPoll)
+            if (state.canForward) MenuRow(stringResource(R.string.forward), onForward)
+            if (state.canCopy) ActionRow(stringResource(R.string.copy), onCopy)
+            if (state.canSave) ActionRow(stringResource(R.string.save_file), onSave)
+            if (state.canOpenWith) ActionRow(stringResource(R.string.open_with), onOpenWith)
+            if (state.reactions != null) MenuRow(stringResource(R.string.reactions), onReactions, state.reactions)
+            MenuRow(stringResource(R.string.message_info), onInfo)
+            ActionRow(stringResource(R.string.delete_for_me), onDeleteForMe)
+            if (state.own && state.canWrite) ActionRow(stringResource(R.string.delete_for_everyone), onDeleteForEveryone)
         }
-        if (state.canEdit) ListRow(stringResource(R.string.edit), onClick = onEdit)
-        if (state.canEndPoll) ListRow(stringResource(if (ending) R.string.tap_again_to_end else R.string.end_poll), onClick = { if (ending) onEndPoll() else ending = true })
-        if (state.canForward) NavRow(stringResource(R.string.forward), onClick = onForward)
-        if (state.canCopy) ListRow(stringResource(R.string.copy), onClick = onCopy)
-        if (state.canSave) ListRow(stringResource(R.string.save_file), onClick = onSave)
-        if (state.canOpenWith) ListRow(stringResource(R.string.open_with), onClick = onOpenWith)
-        if (state.reactions != null) NavRow(stringResource(R.string.reactions), state.reactions, onReactions)
-        NavRow(stringResource(R.string.message_info), onClick = onInfo)
-        ListRow(stringResource(R.string.delete_for_me), onClick = onDeleteForMe)
-        if (state.own && state.canWrite) ListRow(stringResource(R.string.delete_for_everyone), onClick = onDeleteForEveryone)
-      }
     }
+}
+
+/** Asks before [onEnd] ends the poll about [question]: it takes no more votes then. */
+@Composable
+private fun askToEndPoll(question: String, onEnd: () -> Unit): () -> Unit {
+    val ask = rememberAsk()
+    val title = stringResource(R.string.ask_end_poll)
+    val end = stringResource(R.string.end)
+    return { ask(title, end, question, onEnd) }
 }
 
 /** One option of a poll with the names of those who chose it. [leading] marks the option with the most votes. */
@@ -1172,41 +1099,28 @@ data class PollVotesUi(
 /** Who voted for what in a poll, as Signal's poll details show it. */
 @Composable
 fun PollVotesScreen(state: PollVotesUi, onBack: () -> Unit, onEnd: () -> Unit) {
-    var ending by remember { mutableStateOf(false) }
+    val end = askToEndPoll(state.question, onEnd)
     Screen(stringResource(if (state.ended) R.string.poll_results else R.string.poll_details), onBack) {
-        val pageList = rememberLazyListState()
-        PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
-            item {
-                TextMMD(stringResource(R.string.question), Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp), style = MaterialTheme.typography.bodySmall)
-                TextMMD(state.question, Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                HorizontalDividerMMD(thickness = 1.dp)
-            }
-            state.options.forEachIndexed { index, option ->
-                item(key = "option$index") {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextMMD(option.text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        if (option.leading) Icon(Icons.Star, stringResource(R.string.poll_winner), Modifier.padding(horizontal = 6.dp).size(20.dp))
-                        if (option.voters.isNotEmpty()) {
-                            TextMMD(pluralStringResource(R.plurals.poll_votes, option.voters.size, option.voters.size), style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                    if (option.voters.isEmpty()) {
-                        TextMMD(stringResource(R.string.poll_no_votes), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), style = MaterialTheme.typography.bodyLarge)
-                    }
-                    option.voters.forEach { name ->
-                        TextMMD(
-                            name, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    DottedDivider()
+        PagedList(rememberPagedState(), inset = false) {
+            ListRow {
+                Column(Modifier.weight(1f)) {
+                    TextMMD(stringResource(R.string.question), style = KitType.BodySmall)
+                    TextMMD(state.question, style = KitType.Body)
                 }
             }
-            if (state.canEnd) item {
-                ListRow(stringResource(if (ending) R.string.tap_again_to_end else R.string.end_poll), onClick = { if (ending) onEnd() else ending = true })
+            state.options.forEach { option ->
+                SectionHeading(option.text)
+                ListRow(minHeight = 48.dp, divider = option.voters.isNotEmpty()) {
+                    val votes = option.voters.size
+                    TextMMD(
+                        if (votes == 0) stringResource(R.string.poll_no_votes) else pluralStringResource(R.plurals.poll_votes, votes, votes),
+                        Modifier.weight(1f), style = KitType.BodySmall,
+                    )
+                    if (option.leading) Icon(Glyphs.Star, stringResource(R.string.poll_winner), Modifier.size(22.dp))
+                }
+                option.voters.forEach { EntryRow(it, bold = false) }
             }
+            if (state.canEnd) ActionRow(stringResource(R.string.end_poll), end)
         }
     }
 }
@@ -1214,23 +1128,26 @@ fun PollVotesScreen(state: PollVotesUi, onBack: () -> Unit, onEnd: () -> Unit) {
 data class ChatActionsUi(val title: String, val unread: Boolean, val pinned: Boolean, val archived: Boolean)
 
 /**
- * What can be done with a conversation from the list, as Signal offers on a long press. A full
- * screen, not a pop-up: overlays ghost on this display. In the archive, as in Signal, only taking
- * it out and deleting are offered.
+ * What can be done with a conversation from the list, as Signal offers on a long press, on a page
+ * of its own. In the archive, as in Signal, only taking it out and deleting are offered.
  */
 @Composable
 fun ChatActionsScreen(
     state: ChatActionsUi, onBack: () -> Unit,
     onRead: (Boolean) -> Unit, onPin: (Boolean) -> Unit, onArchive: (Boolean) -> Unit, onDelete: () -> Unit,
 ) {
-    var deleting by remember { mutableStateOf(false) }
+    val ask = rememberAsk()
+    val title = stringResource(R.string.ask_delete_conversation)
+    val delete = stringResource(R.string.delete)
     Screen(state.title, onBack) {
-        if (!state.archived) {
-            ListRow(stringResource(if (state.unread) R.string.mark_read else R.string.mark_unread), onClick = { onRead(state.unread) })
-            ListRow(stringResource(if (state.pinned) R.string.unpin_chat else R.string.pin_chat), onClick = { onPin(!state.pinned) })
+        PagedList(rememberPagedState(), inset = false) {
+            if (!state.archived) {
+                ActionRow(stringResource(if (state.unread) R.string.mark_read else R.string.mark_unread), { onRead(state.unread) })
+                ActionRow(stringResource(if (state.pinned) R.string.unpin_chat else R.string.pin_chat), { onPin(!state.pinned) })
+            }
+            ActionRow(stringResource(if (state.archived) R.string.unarchive else R.string.archive), { onArchive(!state.archived) })
+            ActionRow(delete, { ask(title, delete, state.title, onDelete) })
         }
-        ListRow(stringResource(if (state.archived) R.string.unarchive else R.string.archive), onClick = { onArchive(!state.archived) })
-        ListRow(stringResource(if (deleting) R.string.tap_again_to_delete else R.string.delete), onClick = { if (deleting) onDelete() else deleting = true })
     }
 }
 
@@ -1241,10 +1158,12 @@ fun AttachScreen(
     onLocation: (() -> Unit)? = null,
 ) {
     Screen(stringResource(R.string.attach), onBack) {
-        NavRow(stringResource(R.string.choose_photo), onClick = onPhoto)
-        NavRow(stringResource(R.string.choose_file), onClick = onFile)
-        if (onPoll != null) NavRow(stringResource(R.string.create_poll), onClick = onPoll)
-        if (onLocation != null) NavRow(stringResource(R.string.send_location), onClick = onLocation)
+        PagedList(rememberPagedState(), inset = false) {
+            MenuRow(stringResource(R.string.choose_photo), onPhoto)
+            MenuRow(stringResource(R.string.choose_file), onFile)
+            if (onPoll != null) MenuRow(stringResource(R.string.create_poll), onPoll)
+            if (onLocation != null) MenuRow(stringResource(R.string.send_location), onLocation)
+        }
     }
 }
 
@@ -1261,34 +1180,28 @@ fun NewPollScreen(onBack: () -> Unit, onSend: (question: String, options: List<S
     var allowMultiple by remember { mutableStateOf(false) }
     val filled = options.map { it.trim() }.filter { it.isNotEmpty() }
     Screen(stringResource(R.string.create_poll), onBack) {
-        PagedColumn(Modifier.weight(1f).fillMaxWidth()) {
-            PollField(question, stringResource(R.string.question)) { question = it }
+        PagedList(rememberPagedState(), Modifier.weight(1f), inset = false) {
+            PollField(stringResource(R.string.question), question) { question = it }
             options.forEachIndexed { i, text ->
-                PollField(text, stringResource(R.string.option_n, i + 1)) { changed ->
+                PollField(stringResource(R.string.option_n, i + 1), text) { changed ->
                     val next = options.toMutableList().also { it[i] = changed }
                     if (next.last().isNotBlank() && next.size < POLL_MAX_OPTIONS) next += ""
                     options = next
                 }
             }
-            SwitchRow(stringResource(R.string.multiple_answers), allowMultiple) { allowMultiple = it }
+            SwitchRow(stringResource(R.string.multiple_answers), allowMultiple, { allowMultiple = it })
         }
         PrimaryButton(
-            stringResource(R.string.send), Modifier.fillMaxWidth().padding(16.dp, 8.dp),
+            stringResource(R.string.send), { onSend(question.trim(), filled, allowMultiple) },
+            Modifier.fillMaxWidth().padding(16.dp, 8.dp),
             enabled = question.isNotBlank() && filled.size >= POLL_MIN_OPTIONS,
-        ) { onSend(question.trim(), filled, allowMultiple) }
+        )
     }
 }
 
 @Composable
-private fun PollField(value: String, hint: String, onChange: (String) -> Unit) {
-    TextFieldMMD(
-        value = value, onValueChange = { onChange(it.take(POLL_MAX_CHARS)) },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-        placeholder = { TextMMD(hint, style = MaterialTheme.typography.bodyLarge) },
-    )
-}
+private fun PollField(label: String, value: String, onChange: (String) -> Unit) =
+    InputField(label, value, { onChange(it.take(POLL_MAX_CHARS)) }, capitalization = KeyboardCapitalization.Sentences)
 
 enum class CallAudioKindUi { Earpiece, Speaker, Bluetooth, Wired }
 
@@ -1340,11 +1253,11 @@ fun CallScreen(
     onRemoveParticipant: ((Long) -> Unit)? = null,
 ) {
     val audioIcon = when {
-        !state.hasMultipleAudio -> Icons.Speaker
-        state.audioKind == CallAudioKindUi.Bluetooth -> Icons.Bluetooth
-        state.audioKind == CallAudioKindUi.Wired -> Icons.Headset
-        state.audioKind == CallAudioKindUi.Speaker -> Icons.Speaker
-        else -> Icons.Phone
+        !state.hasMultipleAudio -> Glyphs.Speaker
+        state.audioKind == CallAudioKindUi.Bluetooth -> Glyphs.Bluetooth
+        state.audioKind == CallAudioKindUi.Wired -> Glyphs.Headset
+        state.audioKind == CallAudioKindUi.Speaker -> Glyphs.Speaker
+        else -> Glyphs.Phone
     }
     val audioLabel = when {
         !state.hasMultipleAudio -> stringResource(R.string.speaker)
@@ -1358,257 +1271,133 @@ fun CallScreen(
     val audioOutlined = state.hasMultipleAudio && state.audioKind == CallAudioKindUi.Earpiece
 
     if (state.isMultiParty && !state.incoming) {
-        // Compact header + single-row bottom controls so the participant roster and host approval bar
-        // have generous room on Kompakt's 480x800 E-Ink screen.
-        Column(Modifier.fillMaxSize().background(Color.White)) {
-            Row(
-                Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (onMinimize != null) {
-                    BarAction(Icons.Back, stringResource(R.string.back), onMinimize)
-                    Spacer(Modifier.width(4.dp))
-                } else {
-                    Spacer(Modifier.width(12.dp))
-                }
-                Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                    val headerMeta = if (!state.waitingForApproval && state.participants.isNotEmpty()) {
-                        "${state.status} · ${stringResource(R.string.in_call_count, state.participants.size + 1)}"
-                    } else {
-                        "${state.status} · ${state.subtitle}"
-                    }
-                    TextMMD(
-                        headerMeta,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    TextMMD(
-                        state.name,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            HorizontalDividerMMD()
-
+        // One row of controls at the foot, so the people in the call and the host's questions
+        // have generous room.
+        val headerMeta = if (!state.waitingForApproval && state.participants.isNotEmpty()) {
+            "${state.status} · ${stringResource(R.string.in_call_count, state.participants.size + 1)}"
+        } else {
+            "${state.status} · ${state.subtitle}"
+        }
+        Screen(state.name, onMinimize, label = headerMeta) {
             if (state.isHost && state.pendingApprovals.isNotEmpty()) {
                 val pending = state.pendingApprovals.first()
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .border(2.dp, Color.Black, RoundedCornerShape(10.dp))
-                        .padding(10.dp),
-                ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextMMD(
-                            stringResource(R.string.wants_to_join, pending.name),
-                            Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            stringResource(R.string.wants_to_join, pending.name), Modifier.weight(1f),
+                            style = KitType.Name, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                         if (state.pendingApprovals.size > 1) {
                             Spacer(Modifier.width(8.dp))
-                            TextMMD(
-                                stringResource(R.string.request_counter, 1, state.pendingApprovals.size),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
+                            TextMMD(stringResource(R.string.request_counter, 1, state.pendingApprovals.size), style = KitType.Caption, maxLines = 1)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SecondaryButton(
-                            stringResource(R.string.deny),
-                            Modifier.weight(1f),
-                            onClick = { onDenyUser(pending.aci) },
-                        )
-                        PrimaryButton(
-                            stringResource(R.string.allow),
-                            Modifier.weight(1f),
-                            onClick = { onApproveUser(pending.aci) },
-                        )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SecondaryButton(stringResource(R.string.deny), { onDenyUser(pending.aci) }, Modifier.weight(1f), ButtonSize.MEDIUM)
+                        PrimaryButton(stringResource(R.string.allow), { onApproveUser(pending.aci) }, Modifier.weight(1f), ButtonSize.MEDIUM)
                     }
                 }
-                HorizontalDividerMMD(thickness = 1.dp)
+                Rule(thickness = 1.dp)
             }
 
-            var confirmingRemove by remember(state.participants) { mutableStateOf<Long?>(null) }
-            val people = rememberLazyListState()
-            PagedByKeys(people)
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(people), state = people, contentPadding = pageRoom()) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (state.waitingForApproval) {
-                    item(key = "waiting_approval") {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 28.dp)) {
-                            TextMMD(
-                                stringResource(R.string.waiting_for_approval_title),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            TextMMD(
-                                stringResource(R.string.waiting_for_approval_body),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp)) {
+                        TextMMD(stringResource(R.string.waiting_for_approval_title), style = KitType.TitleSmall)
+                        Spacer(Modifier.height(8.dp))
+                        TextMMD(stringResource(R.string.waiting_for_approval_body), style = KitType.Body)
                     }
                 } else if (state.participants.isEmpty()) {
-                    item(key = "alone") {
-                        TextMMD(
-                            stringResource(R.string.call_only_you),
-                            Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
+                    EmptyState(stringResource(R.string.call_only_you))
                 } else {
-                    item(key = "self") {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextMMD(
-                                stringResource(if (state.isHost) R.string.you_host_label else R.string.you_label),
-                                Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (state.muted) {
-                                Spacer(Modifier.width(8.dp))
-                                Icon(Icons.MicOff, stringResource(R.string.mute), Modifier.size(22.dp))
-                            }
+                    val ask = rememberAsk()
+                    val remove = stringResource(R.string.remove)
+                    PagedRows(state.participants.size + 1, rowHeight = 60.dp, key = { state.participants.getOrNull(it - 1)?.demuxId ?: "self" }) { i ->
+                        if (i == 0) {
+                            ParticipantRow(stringResource(if (state.isHost) R.string.you_host_label else R.string.you_label), state.muted)
+                            return@PagedRows
                         }
-                        DottedDivider()
-                    }
-                    items(state.participants.size, key = { state.participants[it].demuxId }) { i ->
-                        val p = state.participants[i]
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextMMD(
-                                p.name,
-                                Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (p.muted) {
-                                Spacer(Modifier.width(8.dp))
-                                Icon(Icons.MicOff, stringResource(R.string.mute), Modifier.size(22.dp))
-                            }
+                        val p = state.participants[i - 1]
+                        val title = stringResource(R.string.ask_remove, p.name)
+                        ParticipantRow(p.name, p.muted) {
                             if (state.isHost && onRemoveParticipant != null) {
-                                Spacer(Modifier.width(10.dp))
-                                val confirming = confirmingRemove == p.demuxId
-                                Box(
-                                    Modifier
-                                        .heightIn(min = 40.dp)
-                                        .then(
-                                            if (confirming) Modifier.background(Color.Black, RoundedCornerShape(8.dp))
-                                            else Modifier.border(1.dp, Color.Black, RoundedCornerShape(8.dp)),
-                                        )
-                                        .clickable {
-                                            if (confirming) {
-                                                confirmingRemove = null
-                                                onRemoveParticipant(p.demuxId)
-                                            } else {
-                                                confirmingRemove = p.demuxId
-                                            }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    TextMMD(
-                                        if (confirming) stringResource(R.string.confirm_remove) else stringResource(R.string.remove),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (confirming) Color.White else Color.Black,
-                                    )
-                                }
+                                GlyphButton(Glyphs.Close, stringResource(R.string.remove_device, p.name), { ask(title, remove) { onRemoveParticipant(p.demuxId) } })
                             }
                         }
-                        DottedDivider()
                     }
                 }
             }
 
-            HorizontalDividerMMD(thickness = 1.dp)
+            Rule(thickness = 1.dp)
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 16.dp, horizontal = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.Top,
             ) {
-                CallButton(Icons.MicOff, stringResource(R.string.mute), filled = state.muted, outlined = false, compact = true) { onMute(!state.muted) }
+                CallButton(Glyphs.MicOff, stringResource(R.string.mute), filled = state.muted, outlined = false, compact = true) { onMute(!state.muted) }
                 CallButton(audioIcon, audioLabel, filled = audioFilled, outlined = audioOutlined, compact = true, onClick = onAudio)
-                CallButton(Icons.Phone, stringResource(R.string.leave_call), filled = false, lowered = true, compact = true, onClick = onEnd)
+                CallButton(Glyphs.Phone, stringResource(R.string.leave_call), filled = false, lowered = true, compact = true, onClick = onEnd)
             }
         }
         return
     }
 
-    Column(Modifier.fillMaxSize().background(Color.White), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().background(Paper), horizontalAlignment = Alignment.CenterHorizontally) {
         if (!state.incoming && onMinimize != null) {
-            Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                BarAction(Icons.Back, stringResource(R.string.back), onMinimize)
+            Row(Modifier.fillMaxWidth().height(67.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlyphButton(Glyphs.Back, stringResource(R.string.back), onMinimize, outlined = false)
             }
             Spacer(Modifier.height(16.dp))
         } else {
             Spacer(Modifier.height(72.dp))
         }
-        TextMMD(state.status, style = MaterialTheme.typography.titleMedium)
+        TextMMD(state.status, style = KitType.Body)
         Spacer(Modifier.height(12.dp))
         TextMMD(
-            state.name, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold,
+            state.name, Modifier.padding(horizontal = 16.dp), style = KitType.TitleLarge, textAlign = TextAlign.Center,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
-        TextMMD(state.subtitle, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        TextMMD(state.subtitle, Modifier.padding(top = 8.dp), style = KitType.BodySmall)
         Spacer(Modifier.weight(1f))
         if (state.incoming && state.locked) {
             AnswerSlider(onAnswer = onAnswer, onDecline = onEnd)
         } else if (state.incoming) {
             Row(Modifier.padding(bottom = 40.dp), verticalAlignment = Alignment.Top) {
-                CallButton(Icons.Phone, stringResource(R.string.decline), filled = false, lowered = true, onClick = onEnd)
+                CallButton(Glyphs.Phone, stringResource(R.string.decline), filled = false, lowered = true, onClick = onEnd)
                 Spacer(Modifier.width(104.dp))
-                CallButton(Icons.Phone, stringResource(R.string.accept), filled = true, onClick = onAnswer)
+                CallButton(Glyphs.Phone, stringResource(R.string.accept), filled = true, onClick = onAnswer)
             }
         } else {
             Row(Modifier.padding(bottom = 40.dp), verticalAlignment = Alignment.Top) {
-                CallButton(Icons.MicOff, stringResource(R.string.mute), filled = state.muted, outlined = false) { onMute(!state.muted) }
+                CallButton(Glyphs.MicOff, stringResource(R.string.mute), filled = state.muted, outlined = false) { onMute(!state.muted) }
                 Spacer(Modifier.width(72.dp))
                 CallButton(audioIcon, audioLabel, filled = audioFilled, outlined = audioOutlined, onClick = onAudio)
             }
             Box(Modifier.padding(bottom = 32.dp)) {
-                CallButton(Icons.Phone, stringResource(R.string.end_call), filled = false, lowered = true, onClick = onEnd)
+                CallButton(Glyphs.Phone, stringResource(R.string.end_call), filled = false, lowered = true, onClick = onEnd)
             }
         }
     }
 }
 
-/** Full-screen audio output picker for calls when Bluetooth or wired headphones are available. */
+/** Someone in a call, with the microphone crossed out while it is muted. */
+@Composable
+private fun ParticipantRow(name: String, muted: Boolean, end: @Composable () -> Unit = {}) = ListRow {
+    TextMMD(name, Modifier.weight(1f), style = KitType.Name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (muted) {
+        Spacer(Modifier.width(8.dp))
+        Icon(Glyphs.MicOff, stringResource(R.string.mute), Modifier.size(24.dp))
+    }
+    end()
+}
+
+/** Where the sound of a call goes, when Bluetooth or wired headphones are available. */
 @Composable
 fun CallAudioScreen(options: List<CallAudioOption>, selectedId: Int, onSelect: (Int) -> Unit, onBack: () -> Unit) {
     Screen(stringResource(R.string.audio), onBack) {
-        val pageList = rememberLazyListState()
-        PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
-            items(options.size, key = { options[it].id }) { i ->
-                val option = options[i]
-                ChoiceRow(option.label, option.id == selectedId) { onSelect(option.id) }
-            }
+        PagedList(rememberPagedState(), inset = false) {
+            options.forEach { option -> ChoiceRow(option.label, option.id == selectedId, { onSelect(option.id) }) }
         }
     }
 }
@@ -1616,21 +1405,18 @@ fun CallAudioScreen(options: List<CallAudioOption>, selectedId: Int, onSelect: (
 /** Slim top bar shown while browsing messages during an active voice call; tap to return to the call. */
 @Composable
 fun ActiveCallBar(name: String, status: String, onReturn: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color.White).clickable(onClick = onReturn)) {
+    Column(Modifier.fillMaxWidth().background(Paper).clickable(onClick = onReturn)) {
         Row(
             Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Phone, stringResource(R.string.return_to_call), Modifier.size(22.dp))
+            Icon(Glyphs.Phone, stringResource(R.string.return_to_call), Modifier.size(24.dp))
             Spacer(Modifier.width(10.dp))
-            TextMMD(
-                name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            TextMMD(name, Modifier.weight(1f), style = KitType.Name, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.width(8.dp))
-            TextMMD(status, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+            TextMMD(status, style = KitType.Name, maxLines = 1)
         }
-        HorizontalDividerMMD(thickness = 2.dp)
+        Rule(thickness = 2.dp)
     }
 }
 
@@ -1658,7 +1444,7 @@ private fun AnswerSlider(onAnswer: () -> Unit, onDecline: () -> Unit) {
             .drawBehind {
                 val stroke = 2.dp.toPx()
                 drawRoundRect(
-                    Color.Black,
+                    Ink,
                     topLeft = Offset(stroke / 2, stroke / 2),
                     size = Size(size.width - stroke, size.height - stroke),
                     cornerRadius = CornerRadius(44.dp.toPx()),
@@ -1677,7 +1463,7 @@ private fun AnswerSlider(onAnswer: () -> Unit, onDecline: () -> Unit) {
     ) {
         // From the middle to either end, less a small gap, as the phone app measures it.
         val travel = with(density) { (maxWidth / 2 - 40.dp - 4.dp).toPx() }.coerceAtLeast(1f)
-        val label = MaterialTheme.typography.bodyLarge.copy(fontSize = 21.sp, fontWeight = FontWeight.Medium)
+        val label = KitType.BodySmall
         // Each label centred in the room between its end and the button, as in the phone app.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { TextMMD(decline, style = label, maxLines = 1) }
@@ -1688,7 +1474,7 @@ private fun AnswerSlider(onAnswer: () -> Unit, onDecline: () -> Unit) {
             Modifier
                 .offset { IntOffset(offset.roundToInt(), 0) }
                 .size(80.dp)
-                .background(Color.Black, CircleShape)
+                .background(Ink, CircleShape)
                 .draggable(
                     state = rememberDraggableState { delta -> offset = (offset + delta).coerceIn(-travel, travel) },
                     orientation = Orientation.Horizontal,
@@ -1703,7 +1489,7 @@ private fun AnswerSlider(onAnswer: () -> Unit, onDecline: () -> Unit) {
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Phone, null, Modifier.size(36.dp), tint = Color.White)
+            Icon(Glyphs.Phone, null, Modifier.size(36.dp), tint = Paper)
         }
     }
 }
@@ -1724,15 +1510,16 @@ private fun CallButton(
 ) {
     val circleSize = if (compact) 58.dp else 72.dp
     val iconSize = if (compact) 28.dp else 36.dp
-    val width = if (compact) 96.dp else 112.dp
-    Column(Modifier.width(width).clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
+    // Three in a row share the width, and smaller labels keep long words whole.
+    val width = if (compact) Modifier.width(96.dp) else Modifier.widthIn(min = 112.dp)
+    Column(width.clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(circleSize)
-                .then(if (filled) Modifier.background(Color.Black, CircleShape) else if (outlined) Modifier.border(2.dp, Color.Black, CircleShape) else Modifier),
+                .then(if (filled) Modifier.background(Ink, CircleShape) else if (outlined) Modifier.border(2.dp, Ink, CircleShape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, Modifier.size(iconSize).then(if (lowered) Modifier.rotate(135f) else Modifier), tint = if (filled) Color.White else Color.Black)
+            Icon(icon, null, Modifier.size(iconSize).then(if (lowered) Modifier.rotate(135f) else Modifier), tint = if (filled) Paper else Ink)
         }
-        TextMMD(label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TextMMD(label, Modifier.padding(top = 6.dp), style = if (compact) KitType.Caption else KitType.BodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

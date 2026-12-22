@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -29,7 +30,9 @@ import com.kongeskog.still.ui.CallParticipantUi
 import com.kongeskog.still.ui.CheckLine
 import com.kongeskog.still.ui.PendingApprovalUi
 import com.kongeskog.still.ui.SpikeScreen
-import com.mudita.mmd.ThemeMMD
+import com.serigalan.kompakt.kit.AppFrame
+import com.serigalan.kompakt.kit.KompaktTheme
+import com.serigalan.kompakt.kit.VolumeKeys
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.kongeskog.still.ui.AttachScreen
@@ -81,7 +84,7 @@ class DemoActivity : ComponentActivity() {
             override fun ringtoneSystem(uri: String, title: String) = Unit
             override fun enterSends(on: Boolean) = Unit
             override fun largeText(on: Boolean) = Unit
-            override fun pageKeys(mode: com.kongeskog.still.ui.PageKeysMode) = Unit
+            override fun volumeKeys(keys: VolumeKeys) = Unit
             override fun accessibilitySettings() = Unit
             override fun groupNotifications(on: Boolean) = Unit
             override fun callNotifications(on: Boolean) = Unit
@@ -104,7 +107,7 @@ class DemoActivity : ComponentActivity() {
             BubbleItem(7, false, "Ada Lovelace", "The route", "9:41 AM", attachments = listOf(AttachmentItem(2, AttachmentType.File, null, "route.pdf"))),
         )
         setContent {
-            ThemeMMD {
+            Framed {
                 when (screen) {
                     "list" -> ConversationListScreen(
                         listOf(
@@ -303,3 +306,7 @@ class DemoActivity : ComponentActivity() {
         }
     }
 }
+
+/** As the app frames its screens, with room for sheets and messages over them. */
+@Composable
+private fun Framed(content: @Composable () -> Unit) = KompaktTheme { AppFrame(content = content) }

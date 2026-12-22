@@ -1,39 +1,59 @@
 package com.kongeskog.still.ui
 
 import android.content.ClipboardManager
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
-import com.mudita.mmd.components.text_field.TextFieldMMD
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.Modifier
+import com.serigalan.kompakt.kit.ActionRow
+import com.serigalan.kompakt.kit.ButtonSize
+import com.serigalan.kompakt.kit.CheckRow
+import com.serigalan.kompakt.kit.ChoiceRow
+import com.serigalan.kompakt.kit.ConversationRow
+import com.serigalan.kompakt.kit.EmptyState
+import com.serigalan.kompakt.kit.EntryRow
+import com.serigalan.kompakt.kit.Glyphs
+import com.serigalan.kompakt.kit.HeaderAction
+import com.serigalan.kompakt.kit.InputField
+import com.serigalan.kompakt.kit.KitType
+import com.serigalan.kompakt.kit.ListRow
+import com.serigalan.kompakt.kit.MenuRow
+import com.serigalan.kompakt.kit.PagedList
+import com.serigalan.kompakt.kit.PagedRows
+import com.serigalan.kompakt.kit.Paper
+import com.serigalan.kompakt.kit.PrimaryButton
+import com.serigalan.kompakt.kit.RemovableRow
+import com.serigalan.kompakt.kit.SearchHeader
+import com.serigalan.kompakt.kit.SearchPill
+import com.serigalan.kompakt.kit.SecondaryButton
+import com.serigalan.kompakt.kit.SectionHeading
+import com.serigalan.kompakt.kit.SwitchRow
+import com.serigalan.kompakt.kit.VolumeKeys
+import com.serigalan.kompakt.kit.pagedItem
+import com.serigalan.kompakt.kit.rememberPagedState
 
 data class ContactItem(val id: Long, val name: String, val number: String?)
 
@@ -60,38 +80,29 @@ fun ContactsScreen(
             (looksLikePhoneNumber(typed) && c.number?.filter(Char::isDigit)?.contains(digits) == true)
     }
     Screen(title, onBack) {
-        TextFieldMMD(
-            value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-            placeholder = {
-                // One line, so that the field does not grow.
-                TextMMD(
-                    stringResource(if (onFind != null) R.string.search_name_or_number else R.string.search),
-                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            },
+        SearchPill(
+            query, { query = it }, stringResource(if (onFind != null) R.string.search_name_or_number else R.string.search),
+            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         )
-        val pageList = rememberLazyListState()
-        PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
-            if (onNewGroup != null && query.isBlank()) item(key = "group") { NavRow(stringResource(R.string.new_group), onClick = onNewGroup) }
-            if (onCallLinks != null && query.isBlank()) item(key = "call_links") { NavRow(stringResource(R.string.call_links), onClick = onCallLinks) }
-            if (onFind != null && typed.isEmpty()) {
-                item(key = "find_username") { NavRow(stringResource(R.string.find_by_username), onClick = { onFind(FindMode.Username, "") }) }
-                item(key = "find_number") { NavRow(stringResource(R.string.find_by_phone_number), onClick = { onFind(FindMode.PhoneNumber, "") }) }
-            }
-            items(shown.size, key = { shown[it].id }) { i ->
-                val contact = shown[i]
-                ListRow(contact.name, contact.number, onClick = { onOpen(contact.id) })
-            }
-            // What was typed, if it can be a number or a username, after the contacts it matches.
-            if (onFind != null && looksLikePhoneNumber(typed)) {
-                item(key = "find_typed_number") { NavRow(stringResource(R.string.find_by_phone_number), typed) { onFind(FindMode.PhoneNumber, typed) } }
-            }
-            if (onFind != null && looksLikeUsername(typed)) {
-                item(key = "find_typed_username") { NavRow(stringResource(R.string.find_by_username), typed) { onFind(FindMode.Username, typed) } }
-            }
-        }
+        EntryList(
+            buildList {
+                fun way(key: String, label: Int, detail: String? = null, onClick: () -> Unit) =
+                    add(Entry(key) { MenuRow(stringResource(label), onClick, detail) })
+                if (typed.isEmpty()) {
+                    if (onNewGroup != null) way("group", R.string.new_group, onClick = onNewGroup)
+                    if (onCallLinks != null) way("call_links", R.string.call_links, onClick = onCallLinks)
+                    if (onFind != null) {
+                        way("find_username", R.string.find_by_username) { onFind(FindMode.Username, "") }
+                        way("find_number", R.string.find_by_phone_number) { onFind(FindMode.PhoneNumber, "") }
+                    }
+                }
+                shown.forEach { contact -> add(Entry(contact.id) { EntryRow(contact.name, contact.number, onClick = { onOpen(contact.id) }) }) }
+                // What was typed, if it can be a number or a username, after the contacts it matches.
+                if (onFind != null && looksLikePhoneNumber(typed)) way("find_typed_number", R.string.find_by_phone_number, typed) { onFind(FindMode.PhoneNumber, typed) }
+                if (onFind != null && looksLikeUsername(typed)) way("find_typed_username", R.string.find_by_username, typed) { onFind(FindMode.Username, typed) }
+            },
+            typed, Modifier.weight(1f),
+        )
     }
 }
 
@@ -101,24 +112,15 @@ fun NewGroupScreen(contacts: List<ContactItem>, busy: Boolean, onBack: () -> Uni
     var name by remember { mutableStateOf("") }
     var picked by remember { mutableStateOf(emptySet<Long>()) }
     Screen(stringResource(R.string.new_group), onBack) {
-        TextFieldMMD(
-            value = name, onValueChange = { name = it.take(32) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            placeholder = { TextMMD(stringResource(R.string.group_name), style = MaterialTheme.typography.bodyLarge) },
-        )
-        val pageList = rememberLazyListState()
-        PagedByKeys(pageList)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
-            items(contacts.size, key = { contacts[it].id }) { i ->
-                val contact = contacts[i]
-                ChoiceRow(contact.name, contact.id in picked) { picked = if (contact.id in picked) picked - contact.id else picked + contact.id }
-            }
+        InputField(stringResource(R.string.group_name), name, { name = it.take(32) }, capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done)
+        PagedRows(contacts.size, Modifier.weight(1f), rowHeight = 60.dp, key = { contacts[it].id }) { i ->
+            val contact = contacts[i]
+            CheckRow(contact.name, contact.id in picked, { picked = if (it) picked + contact.id else picked - contact.id })
         }
         PrimaryButton(
-            if (busy) stringResource(R.string.creating) else stringResource(R.string.create), Modifier.fillMaxWidth().padding(16.dp, 8.dp),
-            enabled = !busy && name.isNotBlank() && picked.isNotEmpty(),
-        ) { onCreate(name.trim(), picked.toList()) }
+            stringResource(if (busy) R.string.creating else R.string.create), { onCreate(name.trim(), picked.toList()) },
+            Modifier.fillMaxWidth().padding(16.dp, 8.dp), enabled = !busy && name.isNotBlank() && picked.isNotEmpty(),
+        )
     }
 }
 
@@ -159,38 +161,38 @@ fun DetailsScreen(
     onDescription: () -> Unit = {}, onAnnouncementsOnly: (Boolean) -> Unit = {}, onGroupLink: () -> Unit = {},
     onPending: () -> Unit = {},
 ) {
-    // Deleting and leaving ask once more in the same row, so no other line moves.
-    var confirming by remember { mutableStateOf(false) }
-    var leaving by remember { mutableStateOf(false) }
+    val ask = rememberAsk()
+    val leaveTitle = stringResource(R.string.ask_leave_group)
+    val leave = stringResource(R.string.leave)
+    val deleteTitle = stringResource(R.string.ask_delete_conversation)
+    val delete = stringResource(R.string.delete)
     Screen(state.title, onBack, state.label) {
-        val pageList = rememberLazyListState()
-        PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
-            item {
-                NavRow(stringResource(R.string.send_file), onClick = onSendFile)
-                if (state.isGroup && state.canEdit) NavRow(stringResource(R.string.group_name), state.title, onRename)
-                if (state.isGroup && (state.canEdit || state.description != null)) {
-                    NavRow(stringResource(R.string.group_description), state.description ?: stringResource(R.string.add_group_description), onDescription)
-                }
-                if (state.canEdit) NavRow(stringResource(R.string.disappearing_messages), state.timer, onTimer)
-                else ListRow(stringResource(R.string.disappearing_messages), state.timer)
-                SwitchRow(stringResource(R.string.mute), state.muted, onMute)
-                SwitchRow(stringResource(R.string.pin), state.pinned, onPin)
-                SwitchRow(stringResource(R.string.archive), state.archived, onArchive)
-                SwitchRow(stringResource(R.string.block), state.blocked, onBlock)
-                if (!state.isGroup) NavRow(stringResource(R.string.safety_number), onClick = onSafetyNumber)
-                if (state.isGroup && state.canAdd) NavRow(stringResource(R.string.add_member), onClick = onAddMember)
-                if (state.isGroup && (state.admin || state.linkOn)) {
-                    NavRow(stringResource(R.string.group_link), stringResource(if (state.linkOn) R.string.on else R.string.off), onGroupLink)
-                }
-                if (state.isGroup && state.pending > 0) NavRow(stringResource(R.string.requests_and_invites), state.pending.toString(), onPending)
-                if (state.isGroup && state.admin) SwitchRow(stringResource(R.string.only_admins_send_switch), state.announcementsOnly, onAnnouncementsOnly)
-                if (state.canLeave) ListRow(if (leaving) stringResource(R.string.tap_again_to_leave) else stringResource(R.string.leave_group), onClick = { if (leaving) onLeave() else leaving = true })
-                ListRow(if (confirming) stringResource(R.string.tap_again_to_delete) else stringResource(R.string.delete_conversation), onClick = { if (confirming) onDelete() else confirming = true })
+        PagedList(rememberPagedState(), inset = false) {
+            MenuRow(stringResource(R.string.send_file), onSendFile)
+            if (state.isGroup && state.canEdit) MenuRow(stringResource(R.string.group_name), onRename, state.title)
+            if (state.isGroup && (state.canEdit || state.description != null)) {
+                MenuRow(stringResource(R.string.group_description), onDescription, state.description ?: stringResource(R.string.add_group_description))
             }
-            items(state.members.size, key = { state.members[it].id }) { i ->
-                val member = state.members[i]
-                ListRow(member.name, if (member.id in state.admins) stringResource(R.string.admin) else null, onClick = { onMember(member.id) })
+            if (state.canEdit) MenuRow(stringResource(R.string.disappearing_messages), onTimer, state.timer)
+            else EntryRow(stringResource(R.string.disappearing_messages), state.timer)
+            SwitchRow(stringResource(R.string.mute), state.muted, onMute)
+            SwitchRow(stringResource(R.string.pin), state.pinned, onPin)
+            SwitchRow(stringResource(R.string.archive), state.archived, onArchive)
+            SwitchRow(stringResource(R.string.block), state.blocked, onBlock)
+            if (!state.isGroup) MenuRow(stringResource(R.string.safety_number), onSafetyNumber)
+            if (state.isGroup && state.canAdd) MenuRow(stringResource(R.string.add_member), onAddMember)
+            if (state.isGroup && (state.admin || state.linkOn)) {
+                MenuRow(stringResource(R.string.group_link), onGroupLink, stringResource(if (state.linkOn) R.string.on else R.string.off))
+            }
+            if (state.isGroup && state.pending > 0) MenuRow(stringResource(R.string.requests_and_invites), onPending, state.pending.toString())
+            if (state.isGroup && state.admin) SwitchRow(stringResource(R.string.only_admins_send_switch), state.announcementsOnly, onAnnouncementsOnly)
+            if (state.canLeave) ActionRow(stringResource(R.string.leave_group), { ask(leaveTitle, leave, state.title, onLeave) })
+            ActionRow(stringResource(R.string.delete_conversation), { ask(deleteTitle, delete, state.title, onDelete) })
+            if (state.members.isNotEmpty()) {
+                SectionHeading(pluralStringResource(R.plurals.group_size, state.members.size, state.members.size))
+                state.members.forEach { member ->
+                    EntryRow(member.name, if (member.id in state.admins) stringResource(R.string.admin) else null, onClick = { onMember(member.id) })
+                }
             }
         }
     }
@@ -205,11 +207,15 @@ fun MemberScreen(
     /** Set where this account, an admin, may make them one or take it away. */
     onAdmin: ((Boolean) -> Unit)? = null,
 ) {
-    var confirming by remember { mutableStateOf(false) }
+    val ask = rememberAsk()
+    val title = stringResource(R.string.ask_remove, name)
+    val remove = stringResource(R.string.remove)
     Screen(name, onBack, label = if (isAdmin) stringResource(R.string.admin) else null) {
-        NavRow(stringResource(R.string.message), onClick = onMessage)
-        if (onAdmin != null) ListRow(stringResource(if (isAdmin) R.string.remove_admin else R.string.make_admin), onClick = { onAdmin(!isAdmin) })
-        if (canRemove) ListRow(if (confirming) stringResource(R.string.tap_again_to_remove) else stringResource(R.string.remove_from_group), onClick = { if (confirming) onRemove() else confirming = true })
+        PagedList(rememberPagedState(), inset = false) {
+            MenuRow(stringResource(R.string.message), onMessage)
+            if (onAdmin != null) ActionRow(stringResource(if (isAdmin) R.string.remove_admin else R.string.make_admin), { onAdmin(!isAdmin) })
+            if (canRemove) ActionRow(stringResource(R.string.remove_from_group), { ask(title, remove, onConfirm = onRemove) })
+        }
     }
 }
 
@@ -218,11 +224,11 @@ fun MemberScreen(
 fun SafetyNumberScreen(name: String, digits: String?, onBack: () -> Unit) {
     Screen(stringResource(R.string.safety_number), onBack, label = name) {
         if (digits == null) {
-            TextMMD(stringResource(R.string.no_messages_exchanged_yet), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
+            EmptyState(stringResource(R.string.no_messages_exchanged_yet))
         } else {
             Column(Modifier.fillMaxWidth().padding(top = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 digits.chunked(5).chunked(3).forEach { row ->
-                    TextMMD(row.joinToString("  "), Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace))
+                    TextMMD(row.joinToString("  "), Modifier.padding(vertical = 10.dp), style = KitType.BodyLarge.copy(fontFamily = FontFamily.Monospace))
                 }
             }
         }
@@ -252,48 +258,21 @@ fun SearchScreen(
     val namedContacts = if (typed.isEmpty()) emptyList() else contacts.filter { c ->
         c.name.contains(typed, ignoreCase = true) && namedChats.none { it.title == c.name }
     }
-    Screen(stringResource(R.string.search), onBack) {
-        TextFieldMMD(
-            value = query, onValueChange = { query = it; onQuery(it) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-            placeholder = { TextMMD(stringResource(R.string.search), style = MaterialTheme.typography.bodyLarge) },
+    Column(Modifier.fillMaxSize().background(Paper)) {
+        SearchHeader(query, { query = it; onQuery(it) }, stringResource(R.string.search), onBack)
+        EntryList(
+            buildList {
+                fun heading(label: Int) = add(Entry(label, heading = true) { SectionHeading(stringResource(label)) })
+                if (namedChats.isNotEmpty()) heading(R.string.search_header_chats)
+                namedChats.forEach { chat -> add(Entry("c${chat.id}") { EntryRow(chat.title, chat.detail.ifBlank { null }, onClick = { onOpen(chat.id) }) }) }
+                if (namedContacts.isNotEmpty()) heading(R.string.search_header_contacts)
+                namedContacts.forEach { contact -> add(Entry("p${contact.id}") { EntryRow(contact.name, contact.number, onClick = { onContact(contact.id) }) }) }
+                if (results.isNotEmpty()) heading(R.string.search_header_messages)
+                results.forEach { hit -> add(Entry("m${hit.messageId}") { ConversationRow(hit.title, hit.body, hit.time, { onOpen(hit.threadId) }) }) }
+            },
+            typed, Modifier.weight(1f),
         )
-        val pageList = rememberLazyListState()
-        PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
-            if (namedChats.isNotEmpty()) {
-                item(key = "h_chats") { SectionHeader(stringResource(R.string.search_header_chats)) }
-                items(namedChats.size, key = { "c${namedChats[it].id}" }) { i ->
-                    val chat = namedChats[i]
-                    ListRow(chat.title, chat.detail.ifBlank { null }, onClick = { onOpen(chat.id) })
-                }
-            }
-            if (namedContacts.isNotEmpty()) {
-                item(key = "h_contacts") { SectionHeader(stringResource(R.string.search_header_contacts)) }
-                items(namedContacts.size, key = { "p${namedContacts[it].id}" }) { i ->
-                    val contact = namedContacts[i]
-                    ListRow(contact.name, contact.number, onClick = { onContact(contact.id) })
-                }
-            }
-            if (results.isNotEmpty()) {
-                item(key = "h_messages") { SectionHeader(stringResource(R.string.search_header_messages)) }
-                items(results.size, key = { "m${results[it].messageId}" }) { i ->
-                    val hit = results[i]
-                    ListRow(hit.title, hit.body, onClick = { onOpen(hit.threadId) }) { TextMMD(hit.time, style = MaterialTheme.typography.bodySmall) }
-                }
-            }
-        }
     }
-}
-
-/** The name of a part of a list, such as "Messages" among search results. */
-@Composable
-private fun SectionHeader(text: String) {
-    TextMMD(
-        text, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-    )
-    HorizontalDividerMMD(Modifier.padding(horizontal = 16.dp), thickness = 2.dp)
 }
 
 /** Seconds of each offered timer, as in Signal. */
@@ -302,9 +281,9 @@ val TIMER_CHOICES = listOf(0, 30, 300, 3600, 28800, 86400, 604800, 2419200)
 @Composable
 fun TimerScreen(current: Int, format: (Int) -> String, onBack: () -> Unit, onPick: (Int) -> Unit) {
     Screen(stringResource(R.string.disappearing_messages), onBack) {
-        PagedColumn(Modifier.fillMaxSize()) {
+        PagedList(rememberPagedState(), inset = false) {
             (TIMER_CHOICES + current).distinct().sorted().forEach { seconds ->
-                ChoiceRow(format(seconds), seconds == current) { onPick(seconds) }
+                ChoiceRow(format(seconds), seconds == current, { onPick(seconds) })
             }
         }
     }
@@ -315,21 +294,24 @@ fun TimerScreen(current: Int, format: (Int) -> String, onBack: () -> Unit, onPic
 fun RenameScreen(title: String, current: String, onBack: () -> Unit, onSave: (String) -> Unit) {
     var text by remember { mutableStateOf(current) }
     Screen(title, onBack) {
-        TextFieldMMD(
-            value = text, onValueChange = { text = it.take(32) }, modifier = Modifier.fillMaxWidth().padding(16.dp),
-            textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-        )
-        PrimaryButton(stringResource(R.string.save), Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = text.isNotBlank() && text.trim() != current) { onSave(text.trim()) }
+        PagedList(rememberPagedState(), inset = false) {
+            InputField(null, text, { text = it.take(32) }, hint = title, capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done)
+            PrimaryButton(
+                stringResource(R.string.save), { onSave(text.trim()) }, Modifier.acrossPage(),
+                enabled = text.isNotBlank() && text.trim() != current,
+            )
+        }
     }
 }
 
-/** One step that cannot be taken back: a single line saying what it does, and the button. */
+/** One step that cannot be taken back: what it does, and the button. */
 @Composable
 fun ConfirmScreen(title: String, line: String, action: String, busy: Boolean, error: String?, onBack: () -> Unit, onConfirm: () -> Unit) {
     Screen(title, onBack) {
-        TextMMD(error ?: line, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-        PrimaryButton(if (busy) stringResource(R.string.working) else action, Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = !busy, onClick = onConfirm)
+        PagedList(rememberPagedState(), inset = false) {
+            Paragraph(error ?: line)
+            PrimaryButton(if (busy) stringResource(R.string.working) else action, onConfirm, Modifier.acrossPage(), enabled = !busy)
+        }
     }
 }
 
@@ -350,24 +332,11 @@ fun LinkConfirmScreen(
     onConfirm: () -> Unit,
 ) {
     Screen(title, onBack = { if (busy) onCancel() else onBack() }) {
-        TextMMD(error ?: status ?: line, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-        if (supportsHistoryTransfer && !busy) {
-            SwitchRow(stringResource(R.string.transfer_history), transferHistory, onTransferHistoryChange)
-            Spacer(Modifier.height(16.dp))
-        }
-        PrimaryButton(
-            if (busy) (status ?: stringResource(R.string.working)) else action,
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            enabled = !busy,
-            onClick = onConfirm,
-        )
-        if (busy) {
-            Spacer(Modifier.height(12.dp))
-            SecondaryButton(
-                stringResource(R.string.cancel),
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                onClick = onCancel,
-            )
+        PagedList(rememberPagedState(), inset = false) {
+            Paragraph(error ?: status ?: line)
+            if (supportsHistoryTransfer && !busy) SwitchRow(stringResource(R.string.transfer_history), transferHistory, onTransferHistoryChange)
+            PrimaryButton(if (busy) stringResource(R.string.working) else action, onConfirm, Modifier.acrossPage(), enabled = !busy)
+            if (busy) SecondaryButton(stringResource(R.string.cancel), onCancel, Modifier.acrossPage())
         }
     }
 }
@@ -401,7 +370,7 @@ data class SettingsUi(
     val ringtoneUri: String? = null,
     val systemRingtones: List<RingtoneOption> = emptyList(),
     val enterSends: Boolean, val largeText: Boolean,
-    val pageKeys: PageKeysMode = PageKeysMode.DownForward,
+    val volumeKeys: VolumeKeys = VolumeKeys.DOWN_FORWARD,
     /** Apps that take key presses before any app does, which can keep the volume keys from Still. */
     val keyCatchers: List<String> = emptyList(),
     val groupNotifications: Boolean = true,
@@ -422,7 +391,7 @@ interface SettingsActions {
     fun ringtoneSystem(uri: String, title: String)
     fun enterSends(on: Boolean)
     fun largeText(on: Boolean)
-    fun pageKeys(mode: PageKeysMode)
+    fun volumeKeys(keys: VolumeKeys)
     fun groupNotifications(on: Boolean)
     fun callNotifications(on: Boolean)
     fun blockUnknown(on: Boolean)
@@ -457,67 +426,59 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
         SettingsPage.Advanced -> stringResource(R.string.advanced)
         SettingsPage.About -> stringResource(R.string.about)
     }
+    val ask = rememberAsk()
     Screen(title, onBack) {
-        PagedColumn(Modifier.fillMaxSize()) {
+        PagedList(rememberPagedState(page), inset = false) {
             when (page) {
                 SettingsPage.Main -> {
-                    NavRow(stringResource(R.string.profile), onClick = actions::profile)
-                    NavRow(stringResource(R.string.account)) { onOpen(SettingsPage.Account) }
-                    NavRow(stringResource(R.string.privacy)) { onOpen(SettingsPage.Privacy) }
-                    NavRow(stringResource(R.string.notifications)) { onOpen(SettingsPage.Notifications) }
-                    NavRow(stringResource(R.string.chats)) { onOpen(SettingsPage.Chats) }
-                    NavRow(stringResource(R.string.backups), onClick = actions::backups)
-                    NavRow(stringResource(R.string.advanced)) { onOpen(SettingsPage.Advanced) }
-                    NavRow(stringResource(R.string.about)) { onOpen(SettingsPage.About) }
+                    MenuRow(stringResource(R.string.profile), actions::profile)
+                    MenuRow(stringResource(R.string.account), { onOpen(SettingsPage.Account) })
+                    MenuRow(stringResource(R.string.privacy), { onOpen(SettingsPage.Privacy) })
+                    MenuRow(stringResource(R.string.notifications), { onOpen(SettingsPage.Notifications) })
+                    MenuRow(stringResource(R.string.chats), { onOpen(SettingsPage.Chats) })
+                    MenuRow(stringResource(R.string.backups), actions::backups)
+                    MenuRow(stringResource(R.string.advanced), { onOpen(SettingsPage.Advanced) })
+                    MenuRow(stringResource(R.string.about), { onOpen(SettingsPage.About) })
                 }
                 SettingsPage.Account -> {
-                    ListRow(stringResource(R.string.number), state.number)
-                    ListRow(stringResource(R.string.this_device), state.device)
-                    ListRow(stringResource(R.string.connection), state.connection)
+                    EntryRow(stringResource(R.string.number), state.number)
+                    EntryRow(stringResource(R.string.this_device), state.device)
+                    EntryRow(stringResource(R.string.connection), state.connection)
                     if (state.isMain && !state.signedOut) {
                         val count = state.devices?.let { stringResource(R.string.devices_other, it.size) }
-                        NavRow(stringResource(R.string.linked_devices), count) { onOpen(SettingsPage.Devices) }
+                        MenuRow(stringResource(R.string.linked_devices), { onOpen(SettingsPage.Devices) }, count)
                     }
                     if (state.signedOut) {
-                        NavRow(stringResource(R.string.link_to_signal), onClick = actions::transferHistory)
+                        MenuRow(stringResource(R.string.link_to_signal), actions::transferHistory)
                     } else if (!state.isMain) {
-                        NavRow(stringResource(R.string.transfer_history), onClick = actions::transferHistory)
-                        NavRow(stringResource(R.string.make_this_the_main_device), onClick = actions::makeMain)
+                        MenuRow(stringResource(R.string.transfer_history), actions::transferHistory)
+                        MenuRow(stringResource(R.string.make_this_the_main_device), actions::makeMain)
                     }
                 }
                 SettingsPage.Devices -> {
-                    var confirmingRemoveId by remember(state.devices) { mutableStateOf<Int?>(null) }
-                    NavRow(if (state.deviceBusy) stringResource(R.string.linking) else stringResource(R.string.link_a_new_device)) {
-                        if (!state.deviceBusy) actions.scanDevice()
-                    }
-                    ListRow(
-                        if (state.devicesRefreshing) stringResource(R.string.refreshing) else stringResource(R.string.refresh),
+                    MenuRow(stringResource(if (state.deviceBusy) R.string.linking else R.string.link_a_new_device), { if (!state.deviceBusy) actions.scanDevice() })
+                    EntryRow(
+                        stringResource(if (state.devicesRefreshing) R.string.refreshing else R.string.refresh),
                         state.devicesUpdatedAt?.let { stringResource(R.string.updated_at, it) },
                         onClick = { if (!state.devicesRefreshing) actions.refreshDevices() },
                     )
-                    state.deviceStatus?.let { ListRow(stringResource(R.string.last_result), it) }
+                    state.deviceStatus?.let { EntryRow(stringResource(R.string.last_result), it) }
                     val devices = state.devices
                     when {
-                        devices == null && state.devicesRefreshing -> ListRow(stringResource(R.string.devices), stringResource(R.string.refreshing))
-                        devices == null -> ListRow(stringResource(R.string.devices), stringResource(R.string.could_not_be_read))
-                        devices.isEmpty() -> ListRow(stringResource(R.string.devices), stringResource(R.string.none))
-                        else -> devices.forEach { d ->
-                            val label = d.name.ifBlank { stringResource(R.string.unnamed_device) }
-                            ListRow(label, stringResource(R.string.last_active, d.lastSeen))
-                            val removing = confirmingRemoveId == d.id
-                            ListRow(
-                                if (removing) stringResource(R.string.tap_again_to_remove) else stringResource(R.string.remove_device, label),
-                                onClick = {
-                                    if (!state.deviceBusy) {
-                                        if (removing) {
-                                            confirmingRemoveId = null
-                                            actions.removeDevice(d.id)
-                                        } else {
-                                            confirmingRemoveId = d.id
-                                        }
-                                    }
-                                },
-                            )
+                        devices == null && state.devicesRefreshing -> EntryRow(stringResource(R.string.devices), stringResource(R.string.refreshing))
+                        devices == null -> EntryRow(stringResource(R.string.devices), stringResource(R.string.could_not_be_read))
+                        devices.isEmpty() -> EntryRow(stringResource(R.string.devices), stringResource(R.string.none))
+                        else -> {
+                            SectionHeading(stringResource(R.string.devices))
+                            val remove = stringResource(R.string.remove)
+                            devices.forEach { d ->
+                                val label = d.name.ifBlank { stringResource(R.string.unnamed_device) }
+                                val question = stringResource(R.string.ask_remove, label)
+                                RemovableRow(
+                                    label, stringResource(R.string.last_active, d.lastSeen), stringResource(R.string.remove_device, label), onOpen = {},
+                                    onRemove = { if (!state.deviceBusy) ask(question, remove) { actions.removeDevice(d.id) } },
+                                )
+                            }
                         }
                     }
                 }
@@ -530,67 +491,60 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                     SwitchRow(stringResource(R.string.notifications), state.notifications, actions::notifications)
                     SwitchRow(stringResource(R.string.group_notifications), state.groupNotifications, actions::groupNotifications)
                     SwitchRow(stringResource(R.string.call_notifications), state.callNotifications, actions::callNotifications)
-                    NavRow(stringResource(R.string.call_ringtone), state.ringtoneLabel) { onOpen(SettingsPage.Ringtone) }
-                    listOf(stringResource(R.string.name_and_message), stringResource(R.string.name_only), stringResource(R.string.no_name_or_message)).forEachIndexed { i, text ->
-                        ChoiceRow(text, state.preview == i) { actions.preview(i) }
+                    MenuRow(stringResource(R.string.call_ringtone), { onOpen(SettingsPage.Ringtone) }, state.ringtoneLabel)
+                    listOf(R.string.name_and_message, R.string.name_only, R.string.no_name_or_message).forEachIndexed { i, label ->
+                        ChoiceRow(stringResource(label), state.preview == i, { actions.preview(i) })
                     }
                 }
                 SettingsPage.Ringtone -> {
-                    ChoiceRow(stringResource(R.string.system_default), state.ringtoneMode == "default") { actions.ringtoneDefault() }
-                    ChoiceRow(stringResource(R.string.silent), state.ringtoneMode == "silent") { actions.ringtoneSilent() }
+                    ChoiceRow(stringResource(R.string.system_default), state.ringtoneMode == "default", actions::ringtoneDefault)
+                    ChoiceRow(stringResource(R.string.silent), state.ringtoneMode == "silent", actions::ringtoneSilent)
                     state.systemRingtones.forEach { rt ->
-                        ChoiceRow(rt.title, state.ringtoneMode == "system" && state.ringtoneUri == rt.uri) {
-                            actions.ringtoneSystem(rt.uri, rt.title)
-                        }
+                        ChoiceRow(rt.title, state.ringtoneMode == "system" && state.ringtoneUri == rt.uri, { actions.ringtoneSystem(rt.uri, rt.title) })
                     }
                 }
                 SettingsPage.Chats -> {
                     SwitchRow(stringResource(R.string.large_text), state.largeText, actions::largeText)
                     SwitchRow(stringResource(R.string.enter_key_sends), state.enterSends, actions::enterSends)
-                    NavRow(stringResource(R.string.volume_keys), stringResource(pageKeysLabel(state.pageKeys))) { onOpen(SettingsPage.PageKeys) }
+                    MenuRow(stringResource(R.string.volume_keys), { onOpen(SettingsPage.PageKeys) }, stringResource(volumeKeysLabel(state.volumeKeys)))
                 }
                 SettingsPage.PageKeys -> {
-                    PageKeysMode.entries.forEach { mode ->
-                        ChoiceRow(stringResource(pageKeysLabel(mode)), state.pageKeys == mode) { actions.pageKeys(mode) }
+                    listOf(VolumeKeys.OFF, VolumeKeys.DOWN_FORWARD, VolumeKeys.UP_FORWARD).forEach { keys ->
+                        ChoiceRow(stringResource(volumeKeysLabel(keys)), state.volumeKeys == keys, { actions.volumeKeys(keys) })
                     }
                     val catchers = state.keyCatchers.takeIf { it.isNotEmpty() }
                         ?.let { stringResource(R.string.page_keys_because_of, it.joinToString(", ")) }
-                    NavRow(stringResource(R.string.page_keys_trouble), catchers) { onOpen(SettingsPage.PageKeysHelp) }
+                    MenuRow(stringResource(R.string.page_keys_trouble), { onOpen(SettingsPage.PageKeysHelp) }, catchers)
                 }
                 SettingsPage.PageKeysHelp -> {
-                    HelpText(stringResource(R.string.page_keys_trouble_explain))
+                    Paragraph(stringResource(R.string.page_keys_trouble_explain))
                     if (state.keyCatchers.isEmpty()) {
-                        HelpText(stringResource(R.string.page_keys_no_catchers))
+                        Paragraph(stringResource(R.string.page_keys_no_catchers))
                     } else {
-                        HelpText(stringResource(R.string.page_keys_catchers))
-                        state.keyCatchers.forEach { ListRow(it) }
-                        HelpText(stringResource(R.string.page_keys_catchers_fix))
+                        Paragraph(stringResource(R.string.page_keys_catchers))
+                        state.keyCatchers.forEach { EntryRow(it) }
+                        Paragraph(stringResource(R.string.page_keys_catchers_fix))
                     }
-                    NavRow(stringResource(R.string.accessibility_settings), onClick = actions::accessibilitySettings)
-                    HelpText(stringResource(R.string.page_keys_in_use))
+                    MenuRow(stringResource(R.string.accessibility_settings), actions::accessibilitySettings)
+                    Paragraph(stringResource(R.string.page_keys_in_use))
                 }
                 SettingsPage.Advanced -> {
-                    NavRow(stringResource(R.string.task_list), stringResource(if (state.tasks) R.string.on else R.string.off), onClick = actions::tasks)
+                    MenuRow(stringResource(R.string.task_list), actions::tasks, stringResource(if (state.tasks) R.string.on else R.string.off))
                 }
                 SettingsPage.About -> {
-                    ListRow("Sotto", state.version)
-                    ListRow(if (state.updateDue) stringResource(R.string.update_due) else stringResource(R.string.up_to_date), stringResource(R.string.libraries_from, state.librariesUpdated))
-                    NavRow(stringResource(R.string.library_checks), onClick = actions::checks)
+                    EntryRow("Sotto", state.version)
+                    EntryRow(stringResource(if (state.updateDue) R.string.update_due else R.string.up_to_date), stringResource(R.string.libraries_from, state.librariesUpdated))
+                    MenuRow(stringResource(R.string.library_checks), actions::checks)
                 }
             }
         }
     }
 }
 
-/** A paragraph of explanation between the rows of a settings page. */
-@Composable
-internal fun HelpText(text: String) =
-    TextMMD(text, Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-
-private fun pageKeysLabel(mode: PageKeysMode) = when (mode) {
-    PageKeysMode.Off -> R.string.page_keys_off
-    PageKeysMode.DownForward -> R.string.page_keys_down_forward
-    PageKeysMode.UpForward -> R.string.page_keys_up_forward
+private fun volumeKeysLabel(keys: VolumeKeys) = when (keys) {
+    VolumeKeys.OFF -> R.string.page_keys_off
+    VolumeKeys.DOWN_FORWARD -> R.string.page_keys_down_forward
+    VolumeKeys.UP_FORWARD -> R.string.page_keys_up_forward
 }
 
 // --- Signal Call Links ---
@@ -612,35 +566,17 @@ fun CallLinksScreen(
     onOpenLink: () -> Unit,
     onSelect: (String) -> Unit,
 ) {
-    Screen(stringResource(R.string.call_links), onBack, actions = {
-        BarPrimary(Icons.Plus, stringResource(R.string.new_call_link), onCreate)
-    }) {
-        val pageList = rememberLazyListState()
-        PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
-            item(key = "open_link") {
-                NavRow(stringResource(R.string.open_call_link), onClick = onOpenLink)
-            }
-            if (links.isEmpty()) {
-                item(key = "empty") {
-                    TextMMD(
-                        stringResource(R.string.no_call_links_yet),
-                        Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                }
-            } else {
-                items(links.size, key = { links[it].roomId }) { i ->
-                    val link = links[i]
-                    val title = link.name.ifBlank { stringResource(R.string.signal_call) }
-                    val approval = if (link.requireApproval) {
-                        stringResource(R.string.approval_required)
-                    } else {
-                        stringResource(R.string.open_to_anyone)
-                    }
-                    val detail = if (link.isAdmin) approval else "$approval · ${stringResource(R.string.call_link_guest)}"
-                    NavRow(title, detail) { onSelect(link.roomId) }
-                }
+    val new = HeaderAction(Glyphs.Add, stringResource(R.string.new_call_link), style = HeaderAction.Style.FILLED, onClick = onCreate)
+    Screen(stringResource(R.string.call_links), onBack, actions = listOf(new)) {
+        PagedList(rememberPagedState(), inset = false) {
+            MenuRow(stringResource(R.string.open_call_link), onOpenLink)
+            if (links.isEmpty()) Paragraph(stringResource(R.string.no_call_links_yet))
+            links.forEach { link ->
+                val approval = stringResource(if (link.requireApproval) R.string.approval_required else R.string.open_to_anyone)
+                MenuRow(
+                    link.name.ifBlank { stringResource(R.string.signal_call) }, { onSelect(link.roomId) },
+                    if (link.isAdmin) approval else "$approval · ${stringResource(R.string.call_link_guest)}",
+                )
             }
         }
     }
@@ -657,25 +593,18 @@ fun CreateCallLinkScreen(
     var name by remember { mutableStateOf("") }
     var requireApproval by remember { mutableStateOf(true) }
     Screen(stringResource(R.string.new_call_link), onBack) {
-        TextFieldMMD(
-            value = name,
-            onValueChange = { name = it.take(64) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            textStyle = MaterialTheme.typography.bodyLarge,
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            placeholder = { TextMMD(stringResource(R.string.call_name_optional), style = MaterialTheme.typography.bodyLarge) },
-        )
-        SwitchRow(stringResource(R.string.require_approval), requireApproval) { requireApproval = it }
-        if (error != null) {
-            TextMMD(error, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+        PagedList(rememberPagedState(), inset = false) {
+            InputField(
+                stringResource(R.string.call_name_optional), name, { name = it.take(64) },
+                capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done,
+            )
+            SwitchRow(stringResource(R.string.require_approval), requireApproval, { requireApproval = it })
+            if (error != null) Problem(error)
+            PrimaryButton(
+                stringResource(if (busy) R.string.creating else R.string.create), { onCreate(name.trim(), requireApproval) },
+                Modifier.acrossPage(), enabled = !busy,
+            )
         }
-        Spacer(Modifier.height(16.dp))
-        PrimaryButton(
-            if (busy) stringResource(R.string.creating) else stringResource(R.string.create),
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            enabled = !busy,
-        ) { onCreate(name.trim(), requireApproval) }
     }
 }
 
@@ -691,49 +620,38 @@ fun OpenCallLinkScreen(
     var pasteNotice by remember { mutableStateOf<String?>(null) }
     val emptyNotice = stringResource(R.string.clipboard_empty)
     Screen(stringResource(R.string.open_call_link), onBack) {
-        TextFieldMMD(
-            value = text,
-            onValueChange = {
-                text = it
-                pasteNotice = null
-            },
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            textStyle = MaterialTheme.typography.bodyLarge,
-            singleLine = true,
-            placeholder = { TextMMD(stringResource(R.string.paste_call_link), style = MaterialTheme.typography.bodyLarge) },
-        )
-        val shownError = error ?: pasteNotice
-        if (shownError != null) {
-            TextMMD(shownError, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            SecondaryButton(
-                stringResource(R.string.paste),
-                Modifier.weight(1f),
-            ) {
-                val clip = context.getSystemService(ClipboardManager::class.java)
-                    ?.primaryClip
-                    ?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)
-                    ?.coerceToText(context)
-                    ?.toString()
-                    ?.trim()
-                if (!clip.isNullOrEmpty()) {
-                    text = clip
+        PagedList(rememberPagedState(), inset = false) {
+            InputField(
+                stringResource(R.string.paste_call_link), text,
+                {
+                    text = it
                     pasteNotice = null
-                } else {
-                    pasteNotice = emptyNotice
-                }
+                },
+                keyboardType = KeyboardType.Uri, autoCorrect = false, imeAction = ImeAction.Done,
+            )
+            (error ?: pasteNotice)?.let { Problem(it) }
+            Row(Modifier.acrossPage(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton(
+                    stringResource(R.string.paste),
+                    {
+                        val clip = context.getSystemService(ClipboardManager::class.java)
+                            ?.primaryClip
+                            ?.takeIf { it.itemCount > 0 }
+                            ?.getItemAt(0)
+                            ?.coerceToText(context)
+                            ?.toString()
+                            ?.trim()
+                        if (!clip.isNullOrEmpty()) {
+                            text = clip
+                            pasteNotice = null
+                        } else {
+                            pasteNotice = emptyNotice
+                        }
+                    },
+                    Modifier.weight(1f), ButtonSize.MEDIUM,
+                )
+                PrimaryButton(stringResource(R.string.open), { onOpen(text.trim()) }, Modifier.weight(1f), ButtonSize.MEDIUM, enabled = text.isNotBlank())
             }
-            PrimaryButton(
-                stringResource(R.string.open),
-                Modifier.weight(1f),
-                enabled = text.isNotBlank(),
-            ) { onOpen(text.trim()) }
         }
     }
 }
@@ -755,88 +673,32 @@ fun CallLinkDetailsScreen(
     onRequireApprovalChange: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
-    var confirmingDelete by remember(link.roomId) { mutableStateOf(false) }
+    val ask = rememberAsk()
+    val deleteTitle = stringResource(R.string.ask_delete_link)
+    val delete = stringResource(R.string.delete)
     val title = link.name.ifBlank { stringResource(R.string.signal_call) }
+    val approval = stringResource(R.string.require_approval)
     Screen(title, onBack, label = stringResource(R.string.call_link)) {
-        PagedColumn(Modifier.fillMaxSize()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .border(1.dp, Color.Black, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            ) {
-                TextMMD(
-                    link.url,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace, lineHeight = 19.sp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        PagedList(rememberPagedState(), inset = false) {
+            ListRow {
+                TextMMD(link.url, Modifier.weight(1f), style = KitType.BodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             PrimaryButton(
-                stringResource(if (inThisCall) R.string.return_to_call else R.string.join_call),
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                enabled = inThisCall || (!inCall && !busy),
-                onClick = onJoin,
+                stringResource(if (inThisCall) R.string.return_to_call else R.string.join_call), onJoin,
+                Modifier.acrossPage(), enabled = inThisCall || (!inCall && !busy),
             )
-            if (inCall && !inThisCall) {
-                TextMMD(
-                    stringResource(R.string.already_in_call_hint),
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SecondaryButton(
-                    if (copied) stringResource(R.string.copied) else stringResource(R.string.copy),
-                    Modifier.weight(1f),
-                    onClick = onCopy,
-                )
-                SecondaryButton(
-                    stringResource(R.string.send),
-                    Modifier.weight(1f),
-                    onClick = onSendToChat,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            HorizontalDividerMMD(thickness = 1.dp)
-            if (error != null) {
-                TextMMD(
-                    error,
-                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                DottedDivider()
-            }
+            if (inCall && !inThisCall) Paragraph(stringResource(R.string.already_in_call_hint), KitType.BodySmall)
+            if (error != null) Problem(error)
+            Spacer(Modifier.pagedItem(before = 0.dp).height(8.dp))
+            ActionRow(stringResource(if (copied) R.string.copied else R.string.copy), onCopy)
+            MenuRow(stringResource(R.string.send), onSendToChat)
             if (link.isAdmin) {
-                NavRow(stringResource(R.string.call_name), title, onClick = onRename)
-                SwitchRow(stringResource(R.string.require_approval), link.requireApproval) {
-                    if (!busy) onRequireApprovalChange(it)
-                }
-                ListRow(
-                    if (confirmingDelete) stringResource(R.string.tap_again_to_delete) else stringResource(R.string.delete_link),
-                    onClick = {
-                        if (!busy) {
-                            if (confirmingDelete) {
-                                confirmingDelete = false
-                                onDelete()
-                            } else {
-                                confirmingDelete = true
-                            }
-                        }
-                    },
-                )
+                MenuRow(stringResource(R.string.call_name), onRename, title)
+                SwitchRow(approval, link.requireApproval, { if (!busy) onRequireApprovalChange(it) })
+                ActionRow(stringResource(R.string.delete_link), { if (!busy) ask(deleteTitle, delete, title, onDelete) })
             } else {
-                ListRow(
-                    stringResource(R.string.require_approval),
-                    if (link.requireApproval) stringResource(R.string.approval_required) else stringResource(R.string.open_to_anyone),
-                )
-                ListRow(stringResource(R.string.call_link_not_admin), bold = false)
+                EntryRow(approval, stringResource(if (link.requireApproval) R.string.approval_required else R.string.open_to_anyone))
+                EntryRow(stringResource(R.string.call_link_not_admin), bold = false)
             }
         }
     }
@@ -865,57 +727,26 @@ fun CallLinkLobbyScreen(
     onRetry: () -> Unit,
 ) {
     Screen(stringResource(R.string.signal_call), onBack, label = stringResource(R.string.call_link)) {
-        when (state) {
-            CallLinkLobbyUi.Loading -> {
-                TextMMD(stringResource(R.string.checking_link), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-            }
-            is CallLinkLobbyUi.Error -> {
-                TextMMD(state.message, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-                if (state.retryable) {
-                    SecondaryButton(
-                        stringResource(R.string.try_again),
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        onClick = onRetry,
-                    )
+        PagedList(rememberPagedState()) {
+            when (state) {
+                CallLinkLobbyUi.Loading -> TextMMD(stringResource(R.string.checking_link), style = KitType.Body)
+                is CallLinkLobbyUi.Error -> {
+                    TextMMD(state.message, style = KitType.Body)
+                    if (state.retryable) SecondaryButton(stringResource(R.string.try_again), onRetry, Modifier.fillMaxWidth())
                 }
-            }
-            is CallLinkLobbyUi.Ready -> {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    TextMMD(
-                        state.name.ifBlank { stringResource(R.string.signal_call) },
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    val approvalText = if (state.requireApproval) {
-                        stringResource(R.string.approval_required)
-                    } else {
-                        stringResource(R.string.open_to_anyone)
+                is CallLinkLobbyUi.Ready -> {
+                    val approval = stringResource(if (state.requireApproval) R.string.approval_required else R.string.open_to_anyone)
+                    val count = if (state.activeCount > 0) stringResource(R.string.in_call_count, state.activeCount) else stringResource(R.string.call_empty)
+                    TextMMD(state.name.ifBlank { stringResource(R.string.signal_call) }, style = KitType.Title)
+                    TextMMD("$approval · $count", style = KitType.Body)
+                    TextMMD(stringResource(R.string.audio_only_call), style = KitType.BodySmall)
+                    val join = when {
+                        inThisCall -> R.string.return_to_call
+                        state.requireApproval && !state.isAdmin -> R.string.ask_to_join
+                        else -> R.string.join_call
                     }
-                    val countText = if (state.activeCount > 0) {
-                        stringResource(R.string.in_call_count, state.activeCount)
-                    } else {
-                        stringResource(R.string.call_empty)
-                    }
-                    TextMMD("$approvalText · $countText", style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(4.dp))
-                    TextMMD(stringResource(R.string.audio_only_call), style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(24.dp))
-                    val joinLabel = when {
-                        inThisCall -> stringResource(R.string.return_to_call)
-                        state.requireApproval && !state.isAdmin -> stringResource(R.string.ask_to_join)
-                        else -> stringResource(R.string.join_call)
-                    }
-                    PrimaryButton(
-                        joinLabel,
-                        Modifier.fillMaxWidth(),
-                        enabled = inThisCall || !inCall,
-                        onClick = onJoin,
-                    )
-                    if (inCall && !inThisCall) {
-                        Spacer(Modifier.height(10.dp))
-                        TextMMD(stringResource(R.string.already_in_call_hint), style = MaterialTheme.typography.bodyMedium)
-                    }
+                    PrimaryButton(stringResource(join), onJoin, Modifier.fillMaxWidth(), enabled = inThisCall || !inCall)
+                    if (inCall && !inThisCall) TextMMD(stringResource(R.string.already_in_call_hint), style = KitType.BodySmall)
                 }
             }
         }
@@ -932,13 +763,6 @@ fun SendCallLinkPickerScreen(
     onPick: (Long) -> Unit,
 ) {
     Screen(title ?: stringResource(R.string.send_call_link_to), onBack) {
-        val pageList = rememberLazyListState()
-        PagedByKeys(pageList)
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(pageList), state = pageList, contentPadding = pageRoom()) {
-            items(threads.size, key = { threads[it].id }) { i ->
-                val t = threads[i]
-                ListRow(t.title, onClick = { onPick(t.id) })
-            }
-        }
+        PagedRows(threads.size, rowHeight = 60.dp, key = { threads[it].id }) { i -> EntryRow(threads[i].title, onClick = { onPick(threads[i].id) }) }
     }
 }

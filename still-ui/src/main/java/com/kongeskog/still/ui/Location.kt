@@ -1,26 +1,19 @@
 package com.kongeskog.still.ui
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.text.TextMMD
+import com.serigalan.kompakt.kit.Glyphs
+import com.serigalan.kompakt.kit.KitType
+import com.serigalan.kompakt.kit.PrimaryButton
+import com.serigalan.kompakt.kit.SecondaryButton
 import java.util.Locale
 
 /** A place on the earth, in degrees. */
@@ -94,37 +87,35 @@ fun LocationScreen(
     onRetry: () -> Unit,
     onSettings: () -> Unit,
 ) {
+    val again = stringResource(R.string.location_again)
     Screen(stringResource(R.string.send_location), onBack) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when (state) {
                 is LocationUi.Searching -> {
-                    TextMMD(stringResource(R.string.location_searching), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TextMMD(stringResource(R.string.location_searching_hint, state.seconds), style = MaterialTheme.typography.bodyLarge)
+                    TextMMD(stringResource(R.string.location_searching), style = KitType.Name)
+                    TextMMD(stringResource(R.string.location_searching_hint, state.seconds), style = KitType.Body)
                 }
                 is LocationUi.Found -> {
-                    TextMMD(stringResource(R.string.location_found), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TextMMD(
-                        "%.5f, %.5f".format(Locale.ROOT, state.point.lat, state.point.lon),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    state.accuracy?.let { TextMMD(stringResource(R.string.location_accuracy, it), style = MaterialTheme.typography.bodyLarge) }
-                    if (state.refining) TextMMD(stringResource(R.string.location_refining), style = MaterialTheme.typography.bodyMedium)
-                    TextMMD(stringResource(R.string.location_send_hint), style = MaterialTheme.typography.bodyMedium)
-                    PrimaryButton(stringResource(R.string.send), Modifier.fillMaxWidth(), onClick = { onSend(state.point) })
-                    SecondaryButton(stringResource(R.string.location_again), Modifier.fillMaxWidth(), onClick = onRetry)
+                    TextMMD(stringResource(R.string.location_found), style = KitType.Name)
+                    TextMMD("%.5f, %.5f".format(Locale.ROOT, state.point.lat, state.point.lon), style = KitType.Body)
+                    state.accuracy?.let { TextMMD(stringResource(R.string.location_accuracy, it), style = KitType.Body) }
+                    if (state.refining) TextMMD(stringResource(R.string.location_refining), style = KitType.BodySmall)
+                    TextMMD(stringResource(R.string.location_send_hint), style = KitType.BodySmall)
+                    PrimaryButton(stringResource(R.string.send), { onSend(state.point) }, Modifier.fillMaxWidth())
+                    SecondaryButton(again, onRetry, Modifier.fillMaxWidth())
                 }
                 LocationUi.Off -> {
-                    TextMMD(stringResource(R.string.location_off), style = MaterialTheme.typography.bodyLarge)
-                    PrimaryButton(stringResource(R.string.location_settings), Modifier.fillMaxWidth(), onClick = onSettings)
-                    SecondaryButton(stringResource(R.string.location_again), Modifier.fillMaxWidth(), onClick = onRetry)
+                    TextMMD(stringResource(R.string.location_off), style = KitType.Body)
+                    PrimaryButton(stringResource(R.string.location_settings), onSettings, Modifier.fillMaxWidth())
+                    SecondaryButton(again, onRetry, Modifier.fillMaxWidth())
                 }
                 LocationUi.Denied -> {
-                    TextMMD(stringResource(R.string.location_denied), style = MaterialTheme.typography.bodyLarge)
-                    PrimaryButton(stringResource(R.string.location_again), Modifier.fillMaxWidth(), onClick = onRetry)
+                    TextMMD(stringResource(R.string.location_denied), style = KitType.Body)
+                    PrimaryButton(again, onRetry, Modifier.fillMaxWidth())
                 }
                 LocationUi.NotFound -> {
-                    TextMMD(stringResource(R.string.location_not_found), style = MaterialTheme.typography.bodyLarge)
-                    PrimaryButton(stringResource(R.string.location_again), Modifier.fillMaxWidth(), onClick = onRetry)
+                    TextMMD(stringResource(R.string.location_not_found), style = KitType.Body)
+                    PrimaryButton(again, onRetry, Modifier.fillMaxWidth())
                 }
             }
         }
@@ -133,20 +124,5 @@ fun LocationScreen(
 
 /** Below a message that links to a place: opens it in a map app on the phone. */
 @Composable
-fun MapButton(onClick: () -> Unit) {
-    Row(
-        Modifier
-            .padding(top = 8.dp)
-            .widthIn(min = 200.dp)
-            .heightIn(min = 44.dp)
-            .border(2.dp, Color.Black, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TextMMD("📍", style = MaterialTheme.typography.bodyLarge)
-        Spacer(Modifier.width(8.dp))
-        TextMMD(stringResource(R.string.show_on_map), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-    }
-}
+fun MapButton(onClick: () -> Unit) =
+    InlineButton(stringResource(R.string.show_on_map), onClick, Modifier.padding(top = 8.dp).widthIn(min = 200.dp), Glyphs.Place)

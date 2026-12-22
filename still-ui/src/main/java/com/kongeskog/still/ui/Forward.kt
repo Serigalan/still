@@ -1,31 +1,33 @@
 package com.kongeskog.still.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.text.TextMMD
-import com.mudita.mmd.components.text_field.TextFieldMMD
+import com.serigalan.kompakt.kit.CheckMark
+import com.serigalan.kompakt.kit.CheckRow
+import com.serigalan.kompakt.kit.KitType
+import com.serigalan.kompakt.kit.ListRow
+import com.serigalan.kompakt.kit.PagedRows
+import com.serigalan.kompakt.kit.PrimaryButton
+import com.serigalan.kompakt.kit.SearchPill
+import com.serigalan.kompakt.kit.rememberRowPagerState
 
 /** A message that can be forwarded: what it says, who wrote it and when. */
 data class ForwardMessageUi(val id: Long, val text: String, val from: String, val time: String)
@@ -37,41 +39,23 @@ data class ForwardMessageUi(val id: Long, val text: String, val from: String, va
 @Composable
 fun ForwardPickScreen(messages: List<ForwardMessageUi>, initial: Long, onBack: () -> Unit, onNext: (List<Long>) -> Unit) {
     var picked by remember(initial) { mutableStateOf(setOf(initial)) }
-    val list = rememberLazyListState()
-    PagedByKeys(list)
-    LaunchedEffect(initial) {
-        val at = messages.indexOfFirst { it.id == initial }
-        if (at > 0) list.scrollToItem(at)
-    }
+    val pages = rememberRowPagerState(start = messages.indexOfFirst { it.id == initial })
     Screen(stringResource(R.string.forward), onBack, label = pluralStringResource(R.plurals.forward_picked, picked.size, picked.size)) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(list), state = list, contentPadding = pageRoom()) {
-            items(messages.size, key = { messages[it].id }) { i ->
-                val m = messages[i]
-                val chosen = m.id in picked
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 72.dp)
-                        .clickable { picked = if (chosen) picked - m.id else picked + m.id }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(if (chosen) Icons.Chosen else Icons.Choice, stringResource(if (chosen) R.string.selected else R.string.not_selected), Modifier.size(28.dp))
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        TextMMD("${m.from} · ${m.time}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        TextMMD(
-                            m.text, style = MaterialTheme.typography.bodyLarge, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+        PagedRows(messages.size, Modifier.weight(1f), rowHeight = 88.dp, state = pages, key = { messages[it].id }) { i ->
+            val m = messages[i]
+            val chosen = m.id in picked
+            ListRow(Modifier.toggleable(chosen, role = Role.Checkbox) { picked = if (it) picked + m.id else picked - m.id }) {
+                Box(Modifier.width(44.dp)) { CheckMark(chosen) }
+                Column(Modifier.weight(1f)) {
+                    TextMMD("${m.from} · ${m.time}", Modifier.padding(bottom = 2.dp), style = KitType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextMMD(m.text, style = if (chosen) KitType.Name else KitType.Body, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                DottedDivider()
             }
         }
         PrimaryButton(
-            stringResource(R.string.forward_next), Modifier.fillMaxWidth().padding(16.dp, 8.dp),
-            enabled = picked.isNotEmpty(),
-        ) { onNext(messages.map { it.id }.filter { it in picked }) }
+            stringResource(R.string.forward_next), { onNext(messages.map { it.id }.filter { it in picked }) },
+            Modifier.fillMaxWidth().padding(16.dp, 8.dp), enabled = picked.isNotEmpty(),
+        )
     }
 }
 
@@ -85,25 +69,17 @@ fun ForwardTargetsScreen(targets: List<ForwardTargetUi>, count: Int, onBack: () 
     var picked by remember { mutableStateOf(emptySet<Long>()) }
     val shown = if (query.isBlank()) targets else targets.filter { it.title.contains(query.trim(), ignoreCase = true) }
     Screen(stringResource(R.string.forward_to), onBack, label = pluralStringResource(R.plurals.forward_count, count, count)) {
-        TextFieldMMD(
-            value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-            placeholder = { TextMMD(stringResource(R.string.search), style = MaterialTheme.typography.bodyLarge) },
-        )
-        val list = rememberLazyListState()
-        PagedByKeys(list)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().pagedSwipe(list), state = list, contentPadding = pageRoom()) {
-            items(shown.size, key = { shown[it].id }) { i ->
+        SearchPill(query, { query = it }, stringResource(R.string.search), Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        key(query) {
+            PagedRows(shown.size, Modifier.weight(1f), rowHeight = 60.dp, key = { shown[it].id }) { i ->
                 val target = shown[i]
-                ChoiceRow(target.title, target.id in picked) {
-                    picked = if (target.id in picked) picked - target.id else picked + target.id
-                }
+                CheckRow(target.title, target.id in picked, { picked = if (it) picked + target.id else picked - target.id })
             }
         }
         PrimaryButton(
             if (picked.isEmpty()) stringResource(R.string.send) else pluralStringResource(R.plurals.forward_send_to, picked.size, picked.size),
-            Modifier.fillMaxWidth().padding(16.dp, 8.dp),
-            enabled = picked.isNotEmpty(),
-        ) { onSend(targets.map { it.id }.filter { it in picked }) }
+            { onSend(targets.map { it.id }.filter { it in picked }) },
+            Modifier.fillMaxWidth().padding(16.dp, 8.dp), enabled = picked.isNotEmpty(),
+        )
     }
 }

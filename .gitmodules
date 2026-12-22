@@ -1,0 +1,3 @@
+[submodule "kompakt-kit"]
+	path = kompakt-kit
+	url = https://github.com/Serigalan/kompakt-kit.git

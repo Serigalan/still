@@ -7,27 +7,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -41,9 +35,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mudita.mmd.components.buttons.OutlinedButtonMMD
-import com.mudita.mmd.components.divider.HorizontalDividerMMD
 import com.mudita.mmd.components.text.TextMMD
+import com.serigalan.kompakt.kit.EntryRow
+import com.serigalan.kompakt.kit.Ink
+import com.serigalan.kompakt.kit.KitType
+import com.serigalan.kompakt.kit.ListRow
+import com.serigalan.kompakt.kit.PagedList
+import com.serigalan.kompakt.kit.PagedRows
+import com.serigalan.kompakt.kit.Rule
+import com.serigalan.kompakt.kit.SectionHeading
+import com.serigalan.kompakt.kit.rememberPagedState
 
 /** How a part of a message's text looks, as Signal marks it. */
 enum class TextMark { Bold, Italic, Spoiler, Strikethrough, Monospace }
@@ -62,7 +63,7 @@ enum class ViewOnceUi { Photo, Video, Viewed }
 
 /**
  * A message's text with its styles and underlined links. Each spoiler takes a line of its own:
- * an MMD button as wide as the message that unfolds what it hides below it, and folds it away
+ * a button as wide as the message that unfolds what it hides below it, and folds it away
  * again. The button stays where it is, so a second tap lands on it too.
  */
 @Composable
@@ -114,20 +115,16 @@ fun MessageText(
         spoilers.forEachIndexed { i, range ->
             full.trimmed(at, range.first)?.let { TextMMD(it, style = style, fontWeight = fontWeight) }
             val open = i in revealed
-            OutlinedButtonMMD(
-                onClick = { revealed = if (open) revealed - i else revealed + i },
-                modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth().heightIn(min = 44.dp),
-            ) {
-                TextMMD(
-                    stringResource(if (open) R.string.spoiler_collapse else R.string.spoiler_expand),
-                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1,
-                )
-            }
+            InlineButton(
+                stringResource(if (open) R.string.spoiler_collapse else R.string.spoiler_expand),
+                { revealed = if (open) revealed - i else revealed + i },
+                Modifier.padding(vertical = 6.dp).fillMaxWidth(),
+            )
             if (open) {
                 full.trimmed(range.first, range.last + 1)?.let { hidden ->
                     // Set off by a line at its side, as a quote is, so it reads apart from the rest.
                     Row(Modifier.padding(bottom = 6.dp).height(IntrinsicSize.Min)) {
-                        Box(Modifier.width(2.dp).fillMaxHeight().background(Color.Black))
+                        Box(Modifier.width(2.dp).fillMaxHeight().background(Ink))
                         TextMMD(hidden, Modifier.padding(start = 8.dp), style = style, fontWeight = fontWeight)
                     }
                 }
@@ -185,17 +182,13 @@ fun LinkPreviewBox(preview: PreviewUi, onOpen: () -> Unit) {
         Modifier
             .padding(top = 8.dp)
             .widthIn(max = 280.dp)
-            .border(1.dp, Color.Black, RoundedCornerShape(8.dp))
+            .border(1.dp, Ink, RoundedCornerShape(8.dp))
             .clickable(onClick = onOpen)
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
-        if (preview.title != null) {
-            TextMMD(preview.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        if (preview.description != null) {
-            TextMMD(preview.description, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        }
-        TextMMD(preview.site, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (preview.title != null) TextMMD(preview.title, style = KitType.Name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (preview.description != null) TextMMD(preview.description, style = KitType.BodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        TextMMD(preview.site, Modifier.padding(top = 4.dp), style = KitType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -203,20 +196,12 @@ fun LinkPreviewBox(preview: PreviewUi, onOpen: () -> Unit) {
 @Composable
 fun ContactCard(card: ContactCardUi, onMessage: () -> Unit, onSave: () -> Unit) {
     Column(Modifier.widthIn(min = 200.dp, max = 280.dp)) {
-        TextMMD(stringResource(R.string.shared_contact), style = MaterialTheme.typography.bodySmall)
-        TextMMD(card.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        card.numbers.forEach { TextMMD(it, style = MaterialTheme.typography.bodyLarge, maxLines = 1) }
+        TextMMD(stringResource(R.string.shared_contact), style = KitType.Caption)
+        TextMMD(card.name, Modifier.padding(top = 4.dp), style = KitType.Name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        card.numbers.forEach { TextMMD(it, style = KitType.Body, maxLines = 1) }
         // One button under the other, each as wide as the card: long labels stay whole.
-        if (card.canMessage) {
-            OutlinedButtonMMD(onMessage, Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 44.dp)) {
-                TextMMD(stringResource(R.string.write_message), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-        }
-        if (card.numbers.isNotEmpty()) {
-            OutlinedButtonMMD(onSave, Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 44.dp)) {
-                TextMMD(stringResource(R.string.add_to_contacts), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-        }
+        if (card.canMessage) InlineButton(stringResource(R.string.write_message), onMessage, Modifier.padding(top = 8.dp).fillMaxWidth())
+        if (card.numbers.isNotEmpty()) InlineButton(stringResource(R.string.add_to_contacts), onSave, Modifier.padding(top = 8.dp).fillMaxWidth())
     }
 }
 
@@ -225,13 +210,11 @@ fun ContactCard(card: ContactCardUi, onMessage: () -> Unit, onSave: () -> Unit) 
 fun ViewOnceItem(state: ViewOnceUi, onView: () -> Unit) {
     when (state) {
         ViewOnceUi.Photo -> Column {
-            TextMMD(stringResource(R.string.view_once_photo), style = MaterialTheme.typography.bodySmall)
-            OutlinedButtonMMD(onView, Modifier.padding(top = 4.dp).heightIn(min = 44.dp)) {
-                TextMMD(stringResource(R.string.view_once_view), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
+            TextMMD(stringResource(R.string.view_once_photo), style = KitType.Caption)
+            InlineButton(stringResource(R.string.view_once_view), onView, Modifier.padding(top = 6.dp))
         }
-        ViewOnceUi.Video -> TextMMD(stringResource(R.string.view_once_video), style = MaterialTheme.typography.bodyLarge)
-        ViewOnceUi.Viewed -> TextMMD(stringResource(R.string.view_once_viewed), style = MaterialTheme.typography.bodyLarge, fontStyle = FontStyle.Italic)
+        ViewOnceUi.Video -> TextMMD(stringResource(R.string.view_once_video), style = KitType.Body)
+        ViewOnceUi.Viewed -> TextMMD(stringResource(R.string.view_once_viewed), style = KitType.Body, fontStyle = FontStyle.Italic)
     }
 }
 
@@ -239,9 +222,9 @@ fun ViewOnceItem(state: ViewOnceUi, onView: () -> Unit) {
 @Composable
 fun UnreadDivider() {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        HorizontalDividerMMD(Modifier.weight(1f), thickness = 2.dp)
-        TextMMD(stringResource(R.string.new_messages), Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-        HorizontalDividerMMD(Modifier.weight(1f), thickness = 2.dp)
+        Rule(Modifier.weight(1f), thickness = 2.dp)
+        TextMMD(stringResource(R.string.new_messages), Modifier.padding(horizontal = 10.dp), style = SmallBold)
+        Rule(Modifier.weight(1f), thickness = 2.dp)
     }
 }
 
@@ -250,14 +233,11 @@ data class ReactionUi(val name: String, val emoji: String)
 
 @Composable
 fun ReactionsScreen(reactions: List<ReactionUi>, onBack: () -> Unit) {
-    val list = rememberLazyListState()
-    PagedByKeys(list)
     Screen(stringResource(R.string.reactions), onBack) {
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(list), state = list, contentPadding = pageRoom()) {
-            items(reactions.size) { i ->
-                val r = reactions[i]
-                ListRow(r.name) { TextMMD(r.emoji, style = MaterialTheme.typography.headlineSmall) }
-                DottedDivider()
+        PagedRows(reactions.size, rowHeight = 60.dp) { i ->
+            ListRow {
+                TextMMD(reactions[i].name, Modifier.weight(1f), style = KitType.Name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextMMD(reactions[i].emoji, Modifier.padding(start = 8.dp), style = KitType.BodyLarge)
             }
         }
     }
@@ -273,28 +253,11 @@ data class MessageInfoUi(
 
 @Composable
 fun MessageInfoScreen(state: MessageInfoUi, onBack: () -> Unit) {
-    val list = rememberLazyListState()
-    PagedByKeys(list)
     Screen(stringResource(R.string.message_info), onBack) {
-        LazyColumn(Modifier.fillMaxSize().pagedSwipe(list), state = list, contentPadding = pageRoom()) {
-            items(state.times.size) { i ->
-                val (label, time) = state.times[i]
-                ListRow(label, time, bold = false)
-            }
-            if (state.recipients.isNotEmpty()) {
-                item {
-                    HorizontalDividerMMD(thickness = 2.dp)
-                    TextMMD(
-                        stringResource(R.string.info_recipients), Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-                        style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold,
-                    )
-                }
-                items(state.recipients.size) { i ->
-                    val (name, status) = state.recipients[i]
-                    ListRow(name, status)
-                    DottedDivider()
-                }
-            }
+        PagedList(rememberPagedState(), inset = false) {
+            state.times.forEach { (label, time) -> EntryRow(label, time, bold = false) }
+            if (state.recipients.isNotEmpty()) SectionHeading(stringResource(R.string.info_recipients))
+            state.recipients.forEach { (name, status) -> EntryRow(name, status) }
         }
     }
 }
@@ -303,6 +266,6 @@ fun MessageInfoScreen(state: MessageInfoUi, onBack: () -> Unit) {
 @Composable
 fun ViewOnceNote() {
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        TextMMD(stringResource(R.string.view_once_hint), style = MaterialTheme.typography.bodyMedium)
+        TextMMD(stringResource(R.string.view_once_hint), style = KitType.BodySmall)
     }
 }

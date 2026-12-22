@@ -100,9 +100,6 @@
     <string name="still_is_not_made_by_signal_or_mudita">Sotto is not made by Signal or Mudita.</string>
     <string name="still_joins_your_signal_account_as_a_lin">Sotto joins your Signal account as a linked device, like Signal Desktop. Your Signal app keeps working.</string>
     <string name="stop">Stop</string>
-    <string name="tap_again_to_delete">Tap again to delete</string>
-    <string name="tap_again_to_leave">Tap again to leave</string>
-    <string name="tap_again_to_remove">Tap again to remove</string>
     <string name="the_checks_have_not_run_yet">The checks have not run yet.</string>
     <string name="this_device">This device</string>
     <string name="transfer_history">Transfer history</string>
@@ -137,7 +134,6 @@
     <string name="poll_select_several">Poll · Select one or more</string>
     <string name="poll_final_results">Poll · Final results</string>
     <string name="end_poll">End poll</string>
-    <string name="tap_again_to_end">Tap again to end</string>
     <string name="poll_no_votes">No votes</string>
     <string name="poll_view_votes">View votes</string>
     <string name="poll_view_results">View results</string>
@@ -157,8 +153,6 @@
     <string name="save_file">Save</string>
     <string name="file_saved">Saved to Download</string>
     <string name="file_not_saved">Could not save the file</string>
-    <string name="previous_page">Previous page</string>
-    <string name="next_page">Next page</string>
     <string name="page_of">Page %1$d of %2$d</string>
     <string name="page_keys_off">Off</string>
     <string name="page_keys_down_forward">Volume down: scroll down</string>
@@ -217,7 +211,6 @@
     <string name="already_in_call_hint">End your current call to join this one.</string>
     <string name="waiting_for_approval_title">Waiting for host approval</string>
     <string name="waiting_for_approval_body">You will join as soon as the host lets you in.</string>
-    <string name="confirm_remove">Remove?</string>
     <string name="request_counter">%1$d of %2$d</string>
     <string name="you_label">You</string>
     <string name="you_host_label">You (Host)</string>
@@ -288,8 +281,6 @@
     <string name="request_accept">Accept</string>
     <string name="request_block">Block</string>
     <string name="request_delete">Delete</string>
-    <string name="request_block_confirm">Tap to block</string>
-    <string name="request_delete_confirm">Tap to delete</string>
     <string name="request_blocked">Blocked</string>
     <string name="request_deleted">Conversation deleted</string>
     <string name="block_unknown">Block unknown people</string>
@@ -318,7 +309,6 @@
     <string name="share_link">Share link</string>
     <string name="require_admin_approval">Admin approval</string>
     <string name="reset_link">Reset link</string>
-    <string name="tap_again_to_reset">Tap again to reset</string>
     <string name="group_link_not_active">The link is not currently active</string>
     <string name="requests_and_invites">Requests &amp; invites</string>
     <string name="requests">Requests</string>
@@ -328,13 +318,10 @@
     <string name="join_request_line">Wants to join this group via the group link.</string>
     <string name="approve_request">Approve</string>
     <string name="deny_request">Deny</string>
-    <string name="tap_again_to_deny">Tap again to deny</string>
     <string name="revoke_invite">Revoke invite</string>
-    <string name="tap_again_to_revoke">Tap again to revoke</string>
     <string name="invited_you">%1$s invited you to the group.</string>
     <string name="you_were_invited">You were invited to the group.</string>
     <string name="invite_hint">Join this group and share your name and photo with its members?</string>
-    <string name="decline_confirm">Tap: decline</string>
     <string name="request_sent">Your request to join has been sent to the group admin.</string>
     <string name="cancel_request">Cancel request</string>
     <string name="only_admins_send">Only admins can send messages.</string>
@@ -369,7 +356,6 @@
     <string name="too_many_tries">Too many tries. Try again later.</string>
     <string name="profile_offline">No connection to Signal. Try again.</string>
     <string name="delete_username">Delete username</string>
-    <string name="tap_again_to_delete_username">Tap again to delete</string>
     <string name="username_removed">Successfully removed username.</string>
     <string name="saved">Saved</string>
     <string name="backups">Backups</string>
@@ -436,7 +422,6 @@
     <string name="task_connect">Connect</string>
     <string name="task_connecting">Connecting…</string>
     <string name="task_sign_out">Remove account</string>
-    <string name="task_sign_out_sure">Tap again to remove</string>
     <string name="task_lists_none">Set up the account first.</string>
     <string name="task_once_daily">Once a day</string>
     <string name="task_twice_daily">Twice a day</string>
@@ -444,8 +429,6 @@
     <string name="task_every_hours">Every %d hours</string>
     <string name="task_daily_at">Daily at %s</string>
     <string name="task_every_from">Every %1$d hours from %2$s</string>
-    <string name="task_hour">Hour</string>
-    <string name="task_minute">Minute</string>
     <string name="task_done">Done</string>
     <string name="task_completing">Ticking off…</string>
     <string name="task_due_at">Due %s</string>
@@ -468,7 +451,6 @@
     <string name="task_can_create">Add new tasks</string>
     <string name="task_settings">Task list settings</string>
     <string name="task_turn_off">Turn off task list</string>
-    <string name="task_turn_off_sure">Tap again to turn off</string>
     <string name="task_tick">Tick off</string>
     <string name="task_ticked">Ticked off</string>
     <string name="task_problem_address">Not a valid https address</string>
@@ -478,4 +460,22 @@
     <string name="task_problem_changed">The task was changed meanwhile</string>
     <string name="task_problem_offline">The server cannot be reached</string>
     <string name="task_problem_server">The server reported an error</string>
+    <string name="ask_block">Block %1$s?</string>
+    <string name="ask_delete_conversation">Delete conversation?</string>
+    <string name="ask_leave_group">Leave group?</string>
+    <string name="ask_remove">Remove %1$s?</string>
+    <string name="ask_end_poll">End poll?</string>
+    <string name="ask_reset_link">Reset link?</string>
+    <string name="ask_deny_request">Deny request?</string>
+    <string name="ask_revoke_invite">Revoke invite?</string>
+    <string name="ask_decline_invite">Decline invite?</string>
+    <string name="ask_delete_username">Delete username?</string>
+    <string name="ask_delete_link">Delete link?</string>
+    <string name="ask_remove_account">Remove account?</string>
+    <string name="ask_turn_off_tasks">Turn off task list?</string>
+    <string name="leave">Leave</string>
+    <string name="end">End</string>
+    <string name="reset">Reset</string>
+    <string name="revoke">Revoke</string>
+    <string name="turn_off">Turn off</string>
 </resources>

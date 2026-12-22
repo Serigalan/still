@@ -1,14 +1,9 @@
 package com.kongeskog.still.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,11 +12,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.text.TextMMD
-import com.mudita.mmd.components.text_field.TextFieldMMD
+import com.serigalan.kompakt.kit.ActionRow
+import com.serigalan.kompakt.kit.InputField
+import com.serigalan.kompakt.kit.KitType
+import com.serigalan.kompakt.kit.MenuRow
+import com.serigalan.kompakt.kit.PagedList
+import com.serigalan.kompakt.kit.PrimaryButton
+import com.serigalan.kompakt.kit.rememberPagedState
 
 /** The longest given or family name Signal's apps take. */
 const val NAME_LIMIT = 26
@@ -41,13 +43,15 @@ sealed interface ProfileUi {
 @Composable
 fun ProfileScreen(state: ProfileUi, onBack: () -> Unit, onName: () -> Unit, onAbout: () -> Unit, onUsername: () -> Unit) {
     Screen(stringResource(R.string.profile), onBack) {
-        when (state) {
-            ProfileUi.Loading -> TextMMD(stringResource(R.string.working), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-            ProfileUi.Offline -> TextMMD(stringResource(R.string.profile_offline), Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
-            is ProfileUi.Ready -> PagedColumn(Modifier.fillMaxSize()) {
-                NavRow(stringResource(R.string.profile_name), state.name, onName)
-                NavRow(stringResource(R.string.about_me), state.about.ifBlank { stringResource(R.string.about_hint) }, onAbout)
-                NavRow(stringResource(R.string.profile_username), state.username ?: stringResource(R.string.set_up_username), onUsername)
+        PagedList(rememberPagedState(), inset = false) {
+            when (state) {
+                ProfileUi.Loading -> Paragraph(stringResource(R.string.working))
+                ProfileUi.Offline -> Paragraph(stringResource(R.string.profile_offline))
+                is ProfileUi.Ready -> {
+                    MenuRow(stringResource(R.string.profile_name), onName, state.name)
+                    MenuRow(stringResource(R.string.about_me), onAbout, state.about.ifBlank { stringResource(R.string.about_hint) })
+                    MenuRow(stringResource(R.string.profile_username), onUsername, state.username ?: stringResource(R.string.set_up_username))
+                }
             }
         }
     }
@@ -58,10 +62,10 @@ data class SaveUi(val busy: Boolean = false, val error: String? = null)
 
 @Composable
 private fun SaveButton(save: SaveUi, enabled: Boolean, onClick: () -> Unit) {
-    save.error?.let { TextMMD(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
+    save.error?.let { Problem(it) }
     PrimaryButton(
-        if (save.busy) stringResource(R.string.working) else stringResource(R.string.save),
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp), enabled = enabled && !save.busy, onClick = onClick,
+        stringResource(if (save.busy) R.string.working else R.string.save), onClick,
+        Modifier.acrossPage(), enabled = enabled && !save.busy,
     )
 }
 
@@ -71,19 +75,9 @@ fun ProfileNameScreen(given: String, family: String, save: SaveUi, onBack: () ->
     var first by remember { mutableStateOf(given) }
     var last by remember { mutableStateOf(family) }
     Screen(stringResource(R.string.profile_name), onBack) {
-        PagedColumn(Modifier.fillMaxSize()) {
-            TextFieldMMD(
-                value = first, onValueChange = { first = it.take(NAME_LIMIT) }, modifier = Modifier.fillMaxWidth().padding(16.dp),
-                textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-                placeholder = { TextMMD(stringResource(R.string.first_name), style = MaterialTheme.typography.bodyLarge) },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            )
-            TextFieldMMD(
-                value = last, onValueChange = { last = it.take(NAME_LIMIT) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
-                textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-                placeholder = { TextMMD(stringResource(R.string.last_name), style = MaterialTheme.typography.bodyLarge) },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            )
+        PagedList(rememberPagedState(), inset = false) {
+            InputField(stringResource(R.string.first_name), first, { first = it.take(NAME_LIMIT) }, capitalization = KeyboardCapitalization.Words)
+            InputField(stringResource(R.string.last_name), last, { last = it.take(NAME_LIMIT) }, capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done)
             val changed = first.trim() != given.trim() || last.trim() != family.trim()
             SaveButton(save, enabled = first.isNotBlank() && changed) { onSave(first.trim(), last.trim()) }
         }
@@ -95,15 +89,12 @@ fun ProfileNameScreen(given: String, family: String, save: SaveUi, onBack: () ->
 fun AboutScreen(current: String, save: SaveUi, onBack: () -> Unit, onSave: (String) -> Unit) {
     var text by remember { mutableStateOf(current) }
     Screen(stringResource(R.string.about_me), onBack) {
-        PagedColumn(Modifier.fillMaxSize()) {
-            TextFieldMMD(
-                value = text, onValueChange = { text = it.replace('\n', ' ').take(ABOUT_LIMIT) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp).padding(16.dp),
-                textStyle = MaterialTheme.typography.bodyLarge,
-                placeholder = { TextMMD(stringResource(R.string.about_hint), style = MaterialTheme.typography.bodyLarge) },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        PagedList(rememberPagedState(), inset = false) {
+            InputField(
+                null, text, { text = it.replace('\n', ' ').take(ABOUT_LIMIT) }, hint = stringResource(R.string.about_hint),
+                singleLine = false, capitalization = KeyboardCapitalization.Sentences,
             )
-            TextMMD("${text.length}/$ABOUT_LIMIT", Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall)
+            TextMMD("${text.length}/$ABOUT_LIMIT", Modifier.padding(horizontal = 16.dp), style = KitType.Caption)
             SaveButton(save, enabled = text.trim() != current.trim()) { onSave(text.trim()) }
         }
     }
@@ -111,41 +102,33 @@ fun AboutScreen(current: String, save: SaveUi, onBack: () -> Unit, onSave: (Stri
 
 /**
  * The username: a name and, after the dot, a number of at least two digits. Left empty, the
- * number is picked as Signal's apps pick it. Removing the username takes a second tap.
+ * number is picked as Signal's apps pick it. Removing the username is asked about first.
  */
 @Composable
 fun UsernameScreen(current: String?, save: SaveUi, onBack: () -> Unit, onSave: (String, String) -> Unit, onDelete: () -> Unit) {
-    val parts = current?.substringBeforeLast('.') to current?.substringAfterLast('.', "")
-    var nickname by remember { mutableStateOf(parts.first.orEmpty()) }
-    var number by remember { mutableStateOf(parts.second.orEmpty()) }
-    var deleting by remember { mutableStateOf(false) }
+    var nickname by remember { mutableStateOf(current?.substringBeforeLast('.').orEmpty()) }
+    var number by remember { mutableStateOf(current?.substringAfterLast('.', "").orEmpty()) }
+    val ask = rememberAsk()
+    val title = stringResource(R.string.ask_delete_username)
+    val delete = stringResource(R.string.delete)
     Screen(stringResource(R.string.profile_username), onBack, label = current) {
-        PagedColumn(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextFieldMMD(
-                    value = nickname, onValueChange = { nickname = it.filter { c -> c.isLetterOrDigit() || c == '_' }.take(32) },
-                    modifier = Modifier.weight(1f), textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-                    placeholder = { TextMMD(stringResource(R.string.username_name), style = MaterialTheme.typography.bodyLarge) },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, keyboardType = KeyboardType.Ascii),
+        PagedList(rememberPagedState(), inset = false) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                InputField(
+                    null, nickname, { nickname = it.filter { c -> c.isLetterOrDigit() || c == '_' }.take(32) }, Modifier.weight(1f),
+                    hint = stringResource(R.string.username_name), capitalization = KeyboardCapitalization.None,
+                    autoCorrect = false, keyboardType = KeyboardType.Ascii,
                 )
-                TextMMD(".", style = MaterialTheme.typography.titleLarge)
-                TextFieldMMD(
-                    value = number, onValueChange = { number = it.filter(Char::isDigit).take(9) },
-                    modifier = Modifier.width(88.dp), textStyle = MaterialTheme.typography.bodyLarge, singleLine = true,
-                    placeholder = { TextMMD("00", style = MaterialTheme.typography.bodyLarge) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                TextMMD(".", Modifier.padding(bottom = 18.dp), style = KitType.Title)
+                InputField(
+                    null, number, { number = it.filter(Char::isDigit).take(9) }, Modifier.width(112.dp), hint = "00",
+                    keyboardType = KeyboardType.Number, imeAction = ImeAction.Done,
                 )
             }
-            TextMMD(stringResource(R.string.username_rules), Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp), style = MaterialTheme.typography.bodyMedium)
+            Paragraph(stringResource(R.string.username_rules), KitType.BodySmall)
             val next = if (number.isBlank()) nickname else "$nickname.$number"
             SaveButton(save, enabled = nickname.length >= 3 && next != current) { onSave(nickname, number) }
-            if (current != null) {
-                TextMMD("", Modifier.padding(8.dp))
-                ListRow(
-                    stringResource(if (deleting) R.string.tap_again_to_delete_username else R.string.delete_username),
-                    onClick = { if (deleting) { deleting = false; onDelete() } else deleting = true },
-                )
-            }
+            if (current != null) ActionRow(stringResource(R.string.delete_username), { ask(title, delete, current, onDelete) })
         }
     }
 }

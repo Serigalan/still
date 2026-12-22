@@ -13,19 +13,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.mudita.mmd.components.text.TextMMD
+import com.serigalan.kompakt.kit.EmptyState
+import com.serigalan.kompakt.kit.KeyTurnTarget
+import com.serigalan.kompakt.kit.Paper
 
 /** What a web screen shows: a page from the web, or an HTML file someone sent. */
 sealed interface WebContent {
@@ -56,7 +54,7 @@ fun WebScreen(content: WebContent, onBack: () -> Unit, onLink: (String) -> Unit)
         if (view != null && view.canGoBack()) view.goBack() else onBack()
     }
     BackHandler(onBack = back)
-    PagedByKeys { forward -> web?.let { if (forward) it.pageDown(false) else it.pageUp(false) } }
+    KeyTurnTarget { forward -> web?.let { if (forward) it.pageDown(false) else it.pageUp(false) } }
     Screen(title, back, label) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
@@ -133,11 +131,7 @@ fun WebScreen(content: WebContent, onBack: () -> Unit, onLink: (String) -> Unit)
                 },
             )
             if (failed) {
-                TextMMD(
-                    stringResource(R.string.page_not_loaded),
-                    Modifier.fillMaxSize().background(Color.White).padding(16.dp),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
+                Box(Modifier.fillMaxSize().background(Paper)) { EmptyState(stringResource(R.string.page_not_loaded)) }
             }
         }
     }

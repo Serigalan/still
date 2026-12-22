@@ -100,9 +100,6 @@
     <string name="still_is_not_made_by_signal_or_mudita">Sotto stammt nicht von Signal oder Mudita.</string>
     <string name="still_joins_your_signal_account_as_a_lin">Sotto tritt deinem Signal-Konto als verknüpftes Gerät bei, wie Signal Desktop. Deine Signal-App funktioniert weiter.</string>
     <string name="stop">Stopp</string>
-    <string name="tap_again_to_delete">Erneut tippen zum Löschen</string>
-    <string name="tap_again_to_leave">Erneut tippen zum Verlassen</string>
-    <string name="tap_again_to_remove">Erneut tippen zum Entfernen</string>
     <string name="the_checks_have_not_run_yet">Die Prüfungen sind noch nicht gelaufen.</string>
     <string name="this_device">Dieses Gerät</string>
     <string name="transfer_history">Verlauf übertragen</string>
@@ -137,7 +134,6 @@
     <string name="poll_select_several">Umfrage · Eine oder mehrere auswählen</string>
     <string name="poll_final_results">Umfrage · Endergebnis</string>
     <string name="end_poll">Umfrage beenden</string>
-    <string name="tap_again_to_end">Erneut tippen zum Beenden</string>
     <string name="poll_no_votes">Keine Stimmen</string>
     <string name="poll_view_votes">Stimmen ansehen</string>
     <string name="poll_view_results">Ergebnisse ansehen</string>
@@ -157,8 +153,6 @@
     <string name="save_file">Speichern</string>
     <string name="file_saved">In „Download“ gespeichert</string>
     <string name="file_not_saved">Die Datei konnte nicht gespeichert werden</string>
-    <string name="previous_page">Vorherige Seite</string>
-    <string name="next_page">Nächste Seite</string>
     <string name="page_of">Seite %1$d von %2$d</string>
     <string name="page_keys_off">Aus</string>
     <string name="page_keys_down_forward">Leiser = Scrollen nach unten</string>
@@ -217,7 +211,6 @@
     <string name="already_in_call_hint">Beende deinen aktuellen Anruf, um beizutreten.</string>
     <string name="waiting_for_approval_title">Wartet auf Genehmigung</string>
     <string name="waiting_for_approval_body">Du trittst bei, sobald der Host dich zulässt.</string>
-    <string name="confirm_remove">Entfernen?</string>
     <string name="request_counter">%1$d von %2$d</string>
     <string name="you_label">Du</string>
     <string name="you_host_label">Du (Host)</string>
@@ -288,8 +281,6 @@
     <string name="request_accept">Annehmen</string>
     <string name="request_block">Blockieren</string>
     <string name="request_delete">Löschen</string>
-    <string name="request_block_confirm">Tippen: blockieren</string>
-    <string name="request_delete_confirm">Tippen: löschen</string>
     <string name="request_blocked">Blockiert</string>
     <string name="request_deleted">Unterhaltung gelöscht</string>
     <string name="block_unknown">Unbekannte blockieren</string>
@@ -318,7 +309,6 @@
     <string name="share_link">Link teilen</string>
     <string name="require_admin_approval">Admin-Genehmigung</string>
     <string name="reset_link">Link zurücksetzen</string>
-    <string name="tap_again_to_reset">Erneut tippen zum Zurücksetzen</string>
     <string name="group_link_not_active">Der Link ist derzeit nicht aktiv</string>
     <string name="requests_and_invites">Anfragen &amp; Einladungen</string>
     <string name="requests">Anfragen</string>
@@ -328,13 +318,10 @@
     <string name="join_request_line">Möchte der Gruppe über den Gruppen-Link beitreten.</string>
     <string name="approve_request">Bestätigen</string>
     <string name="deny_request">Ablehnen</string>
-    <string name="tap_again_to_deny">Erneut tippen zum Ablehnen</string>
     <string name="revoke_invite">Einladung widerrufen</string>
-    <string name="tap_again_to_revoke">Erneut tippen zum Widerrufen</string>
     <string name="invited_you">%1$s hat dich in die Gruppe eingeladen.</string>
     <string name="you_were_invited">Du wurdest in die Gruppe eingeladen.</string>
     <string name="invite_hint">Möchtest du dieser Gruppe beitreten und deinen Namen und dein Foto mit ihren Mitgliedern teilen?</string>
-    <string name="decline_confirm">Tippen: ablehnen</string>
     <string name="request_sent">Deine Beitrittsanfrage wurde an den Gruppen-Admin gesendet.</string>
     <string name="cancel_request">Anfrage abbrechen</string>
     <string name="only_admins_send">Nur Admins können Nachrichten senden.</string>
@@ -369,7 +356,6 @@
     <string name="too_many_tries">Zu viele Versuche. Versuche es später erneut.</string>
     <string name="profile_offline">Keine Verbindung zu Signal. Versuche es erneut.</string>
     <string name="delete_username">Nutzernamen löschen</string>
-    <string name="tap_again_to_delete_username">Erneut tippen zum Löschen</string>
     <string name="username_removed">Nutzername erfolgreich entfernt.</string>
     <string name="saved">Gespeichert</string>
     <string name="backups">Backups</string>
@@ -384,7 +370,7 @@
     <string name="recovery_key_title">Schlüssel</string>
     <string name="recovery_key">Wiederherstellungsschlüssel</string>
     <string name="recovery_key_explain">Dein Wiederherstellungsschlüssel ist ein 64-stelliger Code, mit dem du deine Backups wiederherstellen kannst. Bewahre ihn sicher auf und gib ihn nicht weiter. Ohne ihn lässt sich kein Backup wiederherstellen.</string>
-    <string name="show_recovery_key">Vollständigen Schlüssel anzeigen</string>
+    <string name="show_recovery_key">Schlüssel anzeigen</string>
     <string name="backup_no_key">Sotto kennt den Wiederherstellungsschlüssel dieses Kontos nicht. Verknüpfe Sotto erneut mit Signal, um Backups zu erstellen.</string>
     <string name="last_backup">Letztes Backup</string>
     <string name="backup_never">Noch keins</string>
@@ -436,7 +422,6 @@
     <string name="task_connect">Verbinden</string>
     <string name="task_connecting">Verbinde …</string>
     <string name="task_sign_out">Konto entfernen</string>
-    <string name="task_sign_out_sure">Zum Entfernen erneut tippen</string>
     <string name="task_lists_none">Richte zuerst das Konto ein.</string>
     <string name="task_once_daily">Einmal täglich</string>
     <string name="task_twice_daily">Zweimal täglich</string>
@@ -444,8 +429,6 @@
     <string name="task_every_hours">Alle %d Stunden</string>
     <string name="task_daily_at">Täglich um %s</string>
     <string name="task_every_from">Alle %1$d Stunden ab %2$s</string>
-    <string name="task_hour">Stunde</string>
-    <string name="task_minute">Minute</string>
     <string name="task_done">Erledigt</string>
     <string name="task_completing">Wird abgehakt …</string>
     <string name="task_due_at">Fällig %s</string>
@@ -468,7 +451,6 @@
     <string name="task_can_create">Neue Aufgaben anlegen</string>
     <string name="task_settings">Einstellungen Aufgabenliste</string>
     <string name="task_turn_off">Aufgabenliste ausschalten</string>
-    <string name="task_turn_off_sure">Nochmal tippen zum Ausschalten</string>
     <string name="task_tick">Abhaken</string>
     <string name="task_ticked">Abgehakt</string>
     <string name="task_problem_address">Keine gültige https-Adresse</string>
@@ -478,4 +460,22 @@
     <string name="task_problem_changed">Die Aufgabe wurde inzwischen geändert</string>
     <string name="task_problem_offline">Der Server ist nicht erreichbar</string>
     <string name="task_problem_server">Der Server hat einen Fehler gemeldet</string>
+    <string name="ask_block">%1$s blockieren?</string>
+    <string name="ask_delete_conversation">Unterhaltung löschen?</string>
+    <string name="ask_leave_group">Gruppe verlassen?</string>
+    <string name="ask_remove">%1$s entfernen?</string>
+    <string name="ask_end_poll">Umfrage beenden?</string>
+    <string name="ask_reset_link">Link zurücksetzen?</string>
+    <string name="ask_deny_request">Anfrage ablehnen?</string>
+    <string name="ask_revoke_invite">Einladung widerrufen?</string>
+    <string name="ask_decline_invite">Einladung ablehnen?</string>
+    <string name="ask_delete_username">Nutzernamen löschen?</string>
+    <string name="ask_delete_link">Link löschen?</string>
+    <string name="ask_remove_account">Konto entfernen?</string>
+    <string name="ask_turn_off_tasks">Aufgabenliste ausschalten?</string>
+    <string name="leave">Verlassen</string>
+    <string name="end">Beenden</string>
+    <string name="reset">Zurücksetzen</string>
+    <string name="revoke">Widerrufen</string>
+    <string name="turn_off">Ausschalten</string>
 </resources>

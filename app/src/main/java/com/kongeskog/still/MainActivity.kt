@@ -68,7 +68,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.mudita.mmd.ThemeMMD
+import com.serigalan.kompakt.kit.AppFrame
+import com.serigalan.kompakt.kit.KeyTurns
+import com.serigalan.kompakt.kit.KompaktTheme
+import com.serigalan.kompakt.kit.Overlays
+import com.serigalan.kompakt.kit.VolumeKeys
 import com.kongeskog.still.bridge.LinkDeviceResult
 import com.kongeskog.still.bridge.LinkState
 import com.kongeskog.still.bridge.SignalClient
@@ -185,12 +189,9 @@ import com.kongeskog.still.ui.PhotoScreen
 import com.kongeskog.still.ui.PollOptionUi
 import com.kongeskog.still.ui.ChatActionsScreen
 import com.kongeskog.still.ui.ChatActionsUi
-import com.kongeskog.still.ui.Notice
 import com.kongeskog.still.ui.WebContent
 import com.kongeskog.still.ui.WebScreen
 import com.kongeskog.still.ui.PdfScreen
-import com.kongeskog.still.ui.PageKeys
-import com.kongeskog.still.ui.PageKeysMode
 import com.kongeskog.still.ui.PollUi
 import com.kongeskog.still.ui.PollVotesOption
 import com.kongeskog.still.ui.PollVotesScreen
@@ -215,6 +216,8 @@ private val PICTURE_ENDINGS = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", "
 /** Larger HTML files are handed to another app rather than read into memory. */
 private const val MAX_HTML_BYTES = 4L * 1024 * 1024
 private const val PAGE_KEYS_MODE = "mode"
+/** The names the choice has always been kept under. */
+private val STORED_VOLUME_KEYS = mapOf(VolumeKeys.OFF to "Off", VolumeKeys.DOWN_FORWARD to "DownForward", VolumeKeys.UP_FORWARD to "UpForward")
 /** How long to look for this phone's place, and a fix good enough to stop looking. */
 private const val LOCATION_SEARCH_MS = 120_000L
 private const val GOOD_FIX_METRES = 20f
@@ -312,7 +315,7 @@ class MainActivity : ComponentActivity() {
         AttachmentMedia.readBytes = client::readAttachmentBytes
         player.speed.floatValue = getSharedPreferences(VOICE_PREFS, MODE_PRIVATE).getFloat(VOICE_SPEED, 1f)
         setContent {
-            ThemeMMD {
+            KompaktTheme {
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
                     var loaded by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) {
@@ -325,7 +328,7 @@ class MainActivity : ComponentActivity() {
                     var page by remember { mutableStateOf(Page.Welcome) }
 
                     val current = account
-                    Box(Modifier.fillMaxSize()) {
+                    AppFrame(overlays = overlays) {
                         when {
                             !loaded -> Unit // one blank white frame while the database opens
                             current != null -> Chats(client)
@@ -336,7 +339,6 @@ class MainActivity : ComponentActivity() {
                                 onRestore = { Backups.restoreAfterLink(this@MainActivity, true); page = Page.Link },
                             )
                         }
-                        notice.value?.let { (key, text) -> Notice(key, text) { if (notice.value?.first == key) notice.value = null } }
                     }
                 }
             }
@@ -345,12 +347,12 @@ class MainActivity : ComponentActivity() {
 
     /** Set when a notification is tapped; the conversation list opens that thread once. */
     private val requestedThread = mutableStateOf<Long?>(null)
-    /** A short word that something worked, over whatever screen is shown; keyed so a repeat shows again. */
-    private val notice = mutableStateOf<Pair<Long, String>?>(null)
+    /** What lies over the screen: the kit's sheets and its message bar. */
+    private val overlays = Overlays()
 
-    private fun showNotice(text: String) {
-        notice.value = System.nanoTime() to text
-    }
+    /** A short word that something worked, at the foot of whatever screen is shown. */
+    private fun showNotice(text: String) = overlays.tell(text)
+
     /** Set when a call notification is tapped to bring the active call screen back to the front. */
     private val requestedCall = mutableStateOf(false)
     /** Set when the Answer button on an incoming-call notification is tapped. */
@@ -364,9 +366,9 @@ class MainActivity : ComponentActivity() {
     private val player = VoicePlayer()
 
     /** Which volume key pages forward. Kept on this phone only, like the ringtone. */
-    private val pageKeysMode by lazy {
+    private val volumeKeys by lazy {
         val stored = getSharedPreferences(PAGE_KEYS_PREFS, MODE_PRIVATE).getString(PAGE_KEYS_MODE, null)
-        mutableStateOf(PageKeysMode.entries.firstOrNull { it.name == stored } ?: PageKeysMode.DownForward)
+        mutableStateOf(STORED_VOLUME_KEYS.entries.firstOrNull { it.value == stored }?.key ?: VolumeKeys.DOWN_FORWARD)
     }
 
     /** Plays voice notes at the next speed, and keeps it for the next time. */
@@ -375,24 +377,25 @@ class MainActivity : ComponentActivity() {
         getSharedPreferences(VOICE_PREFS, MODE_PRIVATE).edit().putFloat(VOICE_SPEED, player.speed.floatValue).apply()
     }
 
-    private fun setPageKeys(mode: PageKeysMode) {
-        getSharedPreferences(PAGE_KEYS_PREFS, MODE_PRIVATE).edit().putString(PAGE_KEYS_MODE, mode.name).apply()
-        pageKeysMode.value = mode
+    private fun setVolumeKeys(keys: VolumeKeys) {
+        getSharedPreferences(PAGE_KEYS_PREFS, MODE_PRIVATE).edit().putString(PAGE_KEYS_MODE, STORED_VOLUME_KEYS[keys]).apply()
+        volumeKeys.value = keys
     }
 
     /**
      * The volume keys page through the screen on top, as reading apps on the Kompakt do. They stay
      * volume keys in a call, while it rings, while a voice note plays, and where nothing pages.
-     * Both the press and the release are taken, so the volume panel does not appear.
+     * Both the press and the release are taken, so the volume panel does not appear. The kit's own
+     * PageKeys leaves the keys alone while a text field has the focus; in a conversation the
+     * composer often still has it, with the keyboard away, and its messages are to page then too.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val down = event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
         val volumeKey = down || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
-        val mode = pageKeysMode.value
-        if (volumeKey && mode != PageKeysMode.Off && PageKeys.active && !volumeInUse()) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                PageKeys.page(forward = if (mode == PageKeysMode.DownForward) down else !down)
-            }
+        val keys = volumeKeys.value
+        val turn = KeyTurns.target
+        if (volumeKey && keys != VolumeKeys.OFF && turn != null && !volumeInUse()) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) turn(down == (keys == VolumeKeys.DOWN_FORWARD))
             return true
         }
         return super.dispatchKeyEvent(event)
@@ -1343,7 +1346,7 @@ class MainActivity : ComponentActivity() {
                 onBack = pop,
                 onRead = { text -> pop(); push(Nav.LinkConfirm(text)) },
                 onUnavailable = {
-                    android.widget.Toast.makeText(this@MainActivity, getString(com.kongeskog.still.ui.R.string.scan_unavailable), android.widget.Toast.LENGTH_LONG).show()
+                    showNotice(getString(UiR.string.scan_unavailable))
                     pop()
                 },
             )
@@ -2551,7 +2554,7 @@ class MainActivity : ComponentActivity() {
             override fun groupNotifications(on: Boolean) = client.update { it.copy(groupNotifications = on) }
             override fun callNotifications(on: Boolean) = client.update { it.copy(callNotifications = on) }
             override fun blockUnknown(on: Boolean) = client.update { it.copy(blockUnknown = on) }
-            override fun pageKeys(mode: PageKeysMode) = setPageKeys(mode)
+            override fun volumeKeys(keys: VolumeKeys) = setVolumeKeys(keys)
             override fun accessibilitySettings() {
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             }
@@ -2600,7 +2603,7 @@ class MainActivity : ComponentActivity() {
                 ringtoneUri = ringtoneSel.uri,
                 systemRingtones = systemRingtones,
                 enterSends = settings.enterSends, largeText = settings.largeText,
-                pageKeys = pageKeysMode.value,
+                volumeKeys = volumeKeys.value,
                 keyCatchers = if (page == SettingsPage.PageKeys || page == SettingsPage.PageKeysHelp) keyCatchers() else emptyList(),
             ),
             actions, onBack, onOpen,

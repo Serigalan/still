@@ -1,315 +1,123 @@
 package com.kongeskog.still.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathBuilder
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.mudita.mmd.components.buttons.ButtonMMD
-import com.mudita.mmd.components.buttons.ButtonDefaultsMMD
-import com.mudita.mmd.components.buttons.OutlinedButtonMMD
-import com.mudita.mmd.components.divider.HorizontalDividerMMD
-import com.mudita.mmd.components.switcher.SwitchMMD
 import com.mudita.mmd.components.text.TextMMD
+import com.serigalan.kompakt.kit.ButtonSize
+import com.serigalan.kompakt.kit.ConfirmSheet
+import com.serigalan.kompakt.kit.Glyphs
+import com.serigalan.kompakt.kit.Header
+import com.serigalan.kompakt.kit.HeaderAction
+import com.serigalan.kompakt.kit.KitType
+import com.serigalan.kompakt.kit.LocalBesideBar
+import com.serigalan.kompakt.kit.LocalOverlays
+import com.serigalan.kompakt.kit.Overlays
+import com.serigalan.kompakt.kit.PagedRows
+import com.serigalan.kompakt.kit.Paper
+import com.serigalan.kompakt.kit.SecondaryButton
+import com.serigalan.kompakt.kit.backAction
+import com.serigalan.kompakt.kit.pagedItem
 
 /*
- * One design language for every screen, taken from Mudita's Messages app: a heavy rule under
- * a bold title, open line icons, bold names over dotted row dividers, and no explanatory prose.
+ * What every screen is made of comes from the Kompakt Kit (the submodule `kompakt-kit`): the
+ * header, rows, pages, buttons, fields, sheets, type and icons. Here is only how Sotto puts
+ * them together.
  */
 
-private fun lineIcon(name: String, draw: PathBuilder.() -> Unit): ImageVector =
-    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
-        .path(
-            stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f,
-            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = draw,
-        )
-        .build()
-
-private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
-    moveTo(cx - r, cy)
-    arcToRelative(r, r, 0f, true, true, 2 * r, 0f)
-    arcToRelative(r, r, 0f, true, true, -2 * r, 0f)
-    close()
-}
-
-object Icons {
-    val Back = lineIcon("Back") { moveTo(20f, 12f); lineTo(4f, 12f); moveTo(11f, 5f); lineTo(4f, 12f); lineTo(11f, 19f) }
-    val More = lineIcon("More") { listOf(5f, 12f, 19f).forEach { circle(it, 12f, 2f) } }
-    val Send = lineIcon("Send") { moveTo(3f, 4f); lineTo(21f, 12f); lineTo(3f, 20f); lineTo(6f, 12f); close(); moveTo(6f, 12f); lineTo(13f, 12f) }
-    val Plus = lineIcon("New") { moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }
-    val PlusCircle = lineIcon("Attach") { circle(12f, 12f, 9.25f); moveTo(12f, 7.75f); lineTo(12f, 16.25f); moveTo(7.75f, 12f); lineTo(16.25f, 12f) }
-    val Choice = lineIcon("Not selected") { circle(12f, 12f, 9.25f) }
-    val Chosen = lineIcon("Selected") { circle(12f, 12f, 9.25f); moveTo(7.5f, 12.25f); lineTo(10.75f, 15.5f); lineTo(16.5f, 8.75f) }
-    val Chevron = lineIcon("Open") { moveTo(9f, 5f); lineTo(16f, 12f); lineTo(9f, 19f) }
-    val HideKeyboard = lineIcon("Hide keyboard") { moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f) }
-    val Close = lineIcon("Close") { moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }
-    val Star = lineIcon("Star") {
-        moveTo(12f, 3f); lineTo(14.35f, 9.26f); lineTo(21.04f, 9.56f); lineTo(15.8f, 13.74f); lineTo(17.58f, 20.19f)
-        lineTo(12f, 16.5f); lineTo(6.42f, 20.19f); lineTo(8.2f, 13.74f); lineTo(2.96f, 9.56f); lineTo(9.65f, 9.26f); close()
-    }
-    val Check = lineIcon("Selected") { moveTo(5f, 12f); lineTo(10f, 17f); lineTo(19f, 7f) }
-    val Settings = lineIcon("Settings") {
-        listOf(6f to 15f, 12f to 7f, 18f to 13f).forEach { (y, knob) ->
-            moveTo(3f, y); lineTo(knob - 2f, y); moveTo(knob + 2f, y); lineTo(21f, y)
-            circle(knob, y, 2f)
-        }
-    }
-    val Phone = lineIcon("Call") {
-        moveTo(6f, 3f); lineTo(9f, 3f); lineTo(10.5f, 7.5f); lineTo(8.5f, 9f)
-        arcToRelative(11f, 11f, 0f, false, false, 6.5f, 6.5f)
-        lineTo(16.5f, 13.5f); lineTo(21f, 15f); lineTo(21f, 18f)
-        arcToRelative(2f, 2f, 0f, false, true, -2f, 2f)
-        arcToRelative(15f, 15f, 0f, false, true, -15f, -15f)
-        arcToRelative(2f, 2f, 0f, false, true, 2f, -2f)
-    }
-    val MicOff = lineIcon("Mute") {
-        moveTo(9f, 6f); arcToRelative(3f, 3f, 0f, true, true, 6f, 0f); lineTo(15f, 11f); arcToRelative(3f, 3f, 0f, true, true, -6f, 0f); close()
-        moveTo(6f, 11f); arcToRelative(6f, 6f, 0f, false, false, 12f, 0f); moveTo(12f, 17f); lineTo(12f, 21f)
-        moveTo(4f, 3f); lineTo(20f, 21f)
-    }
-    val Speaker = lineIcon("Speaker") {
-        moveTo(3f, 9.5f); lineTo(7f, 9.5f); lineTo(12f, 5f); lineTo(12f, 19f); lineTo(7f, 14.5f); lineTo(3f, 14.5f); close()
-        moveTo(15.5f, 9f); arcToRelative(4f, 4f, 0f, false, true, 0f, 6f)
-        moveTo(18f, 6.5f); arcToRelative(7.5f, 7.5f, 0f, false, true, 0f, 11f)
-    }
-    val Bluetooth = lineIcon("Bluetooth") {
-        moveTo(6.5f, 6.5f); lineTo(17.5f, 17.5f); lineTo(12f, 22f); lineTo(12f, 2f); lineTo(17.5f, 6.5f); lineTo(6.5f, 17.5f)
-    }
-    val Headset = lineIcon("Headset") {
-        moveTo(4f, 14f); arcToRelative(8f, 8f, 0f, false, true, 16f, 0f)
-        moveTo(4f, 13f); lineTo(4f, 18f); arcToRelative(2f, 2f, 0f, false, false, 2f, 2f); lineTo(7.5f, 20f); lineTo(7.5f, 13f); close()
-        moveTo(20f, 13f); lineTo(20f, 18f); arcToRelative(2f, 2f, 0f, false, true, -2f, 2f); lineTo(16.5f, 20f); lineTo(16.5f, 13f); close()
-    }
-    val Search = lineIcon("Search") { circle(10.5f, 10.5f, 6f); moveTo(15f, 15f); lineTo(20.5f, 20.5f) }
-    // Matches Mudita Messages' composer photo icon (ic_image): rounded square, sun, rolling hills.
-    val Attach = lineIcon("Photo") {
-        moveTo(4.75f, 2.75f)
-        lineTo(19.25f, 2.75f)
-        arcToRelative(2f, 2f, 0f, false, true, 2f, 2f)
-        lineTo(21.25f, 19.25f)
-        arcToRelative(2f, 2f, 0f, false, true, -2f, 2f)
-        lineTo(4.75f, 21.25f)
-        arcToRelative(2f, 2f, 0f, false, true, -2f, -2f)
-        lineTo(2.75f, 4.75f)
-        arcToRelative(2f, 2f, 0f, false, true, 2f, -2f)
-        close()
-        circle(14.75f, 8.75f, 2.75f)
-        moveTo(15f, 21f)
-        curveTo(14.566f, 18.714f, 13.324f, 16.655f, 11.497f, 15.19f)
-        curveTo(9.669f, 13.725f, 7.375f, 12.95f, 5.022f, 13.002f)
-        curveTo(4.344f, 13.001f, 3.667f, 13.063f, 3f, 13.189f)
-        moveTo(21f, 16.641f)
-        curveTo(19.999f, 16.216f, 18.949f, 15.999f, 17.892f, 16f)
-        curveTo(16.554f, 15.996f, 15.229f, 16.337f, 14f, 17f)
-    }
-    val Mic = lineIcon("Voice note") {
-        moveTo(9f, 6f); arcToRelative(3f, 3f, 0f, true, true, 6f, 0f); lineTo(15f, 11f); arcToRelative(3f, 3f, 0f, true, true, -6f, 0f); close()
-        moveTo(6f, 11f); arcToRelative(6f, 6f, 0f, false, false, 12f, 0f); moveTo(12f, 17f); lineTo(12f, 21f)
-    }
-    val Play = lineIcon("Play") { moveTo(7f, 5f); lineTo(19f, 12f); lineTo(7f, 19f); close() }
-    val Stop = lineIcon("Stop") { moveTo(7f, 7f); lineTo(17f, 7f); lineTo(17f, 17f); lineTo(7f, 17f); close() }
-    val File = lineIcon("File") { moveTo(6f, 3f); lineTo(14f, 3f); lineTo(18f, 7f); lineTo(18f, 21f); lineTo(6f, 21f); close(); moveTo(14f, 3f); lineTo(14f, 7f); lineTo(18f, 7f) }
-    val Reply = lineIcon("Reply") { moveTo(10f, 6f); lineTo(4f, 12f); lineTo(10f, 18f); moveTo(4f, 12f); lineTo(14f, 12f); arcToRelative(6f, 6f, 0f, false, true, 6f, 6f) }
-}
-
-/** A white full-screen column under the Messages-style bar. */
+/** A page of the app: the kit's header, and the content below it. */
 @Composable
 fun Screen(
     title: String,
     onBack: (() -> Unit)? = null,
-    /** The small line above the title, as "SMS" sits above a name in Messages. */
+    /** The small line below the title. */
     label: String? = null,
     onTitle: (() -> Unit)? = null,
-    actions: @Composable RowScope.() -> Unit = {},
-    /** The way back: an arrow, or a cross where the screen is a picker that is closed unchanged. */
-    backIcon: ImageVector = Icons.Back,
+    actions: List<HeaderAction> = emptyList(),
+    /** The way back is a cross, where the screen is a form or a picker that is closed unchanged. */
+    close: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(Color.White)) {
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) {
-                BarAction(backIcon, stringResource(R.string.back), onBack)
-                Spacer(Modifier.width(4.dp))
-            } else {
-                Spacer(Modifier.width(12.dp))
-            }
-            Column(Modifier.weight(1f).then(if (onTitle != null) Modifier.clickable(onClick = onTitle) else Modifier)) {
-                if (label != null) TextMMD(label, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                TextMMD(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            actions()
+    Column(Modifier.fillMaxSize().background(Paper)) {
+        val left = when {
+            onBack == null -> null
+            close -> HeaderAction(Glyphs.Close, stringResource(R.string.close), onClick = onBack)
+            else -> backAction(onBack)
         }
-        HorizontalDividerMMD()
+        Header(title, label, left, actions, onTitle)
         content()
     }
 }
 
-/** A 48dp icon button for the app bar. */
+/** A paragraph between the rows of a page, with their margins. */
 @Composable
-fun BarAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(48.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(30.dp)) }
+fun Paragraph(text: String, style: TextStyle = KitType.Body) =
+    TextMMD(text, Modifier.pagedItem(before = 0.dp).fillMaxWidth().padding(16.dp), style = style)
+
+/** Why something did not work, below the field or above the button it is about. */
+@Composable
+fun Problem(text: String) =
+    TextMMD(
+        text, Modifier.pagedItem(before = 0.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        style = KitType.BodySmall, fontWeight = FontWeight.Bold,
+    )
+
+/** A button across a page of rows, with their margins, and room above it also where it starts a page. */
+@Composable
+fun Modifier.acrossPage(): Modifier =
+    pagedItem(before = 0.dp).fillMaxWidth().padding(start = 16.dp, end = if (LocalBesideBar.current) 0.dp else 16.dp, top = 12.dp)
+
+/** A button inside a message or a row: the kit's small one, as high as a finger needs. */
+@Composable
+fun InlineButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, description: String? = null) =
+    SecondaryButton(label, onClick, modifier.heightIn(min = 44.dp), ButtonSize.SMALL, icon, description = description)
+
+/** One row of an [EntryList]. */
+class Entry(val key: Any, val heading: Boolean = false, val row: @Composable () -> Unit)
+
+/**
+ * A list that can be long, such as the contacts, a page at a time: only the rows shown are
+ * built. With another [query] it starts at its first page again.
+ */
+@Composable
+fun EntryList(entries: List<Entry>, query: String, modifier: Modifier = Modifier) = key(query) {
+    PagedRows(entries.size, modifier, key = { entries[it].key }, heading = { entries[it].heading }) { entries[it].row() }
 }
 
-/** The filled "+" of the Messages list: the one primary action on a screen. */
-@Composable
-fun BarPrimary(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(52.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(42.dp).background(Color.Black, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, label, Modifier.size(26.dp), tint = Color.White)
-        }
-    }
-}
-
-/** A 40dp outlined box like the Messages send button, inside a full 48dp tap target. */
-@Composable
-fun SquareButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    Box(Modifier.size(48.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(40.dp).border(2.dp, Color.Black, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
-            Icon(icon, description, Modifier.size(24.dp))
-        }
-    }
-}
-
-/** The dotted rule between list rows in Messages, inset from both edges. */
-@Composable
-fun DottedDivider(end: Dp = 16.dp) {
-    Canvas(Modifier.fillMaxWidth().padding(start = 16.dp, end = end).height(1.dp)) {
-        drawLine(
-            Color.Black, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = size.height,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 3f)),
+/** Asks before something that cannot be taken back, in the kit's sheet. */
+class Ask internal constructor(private val overlays: Overlays, private val cancel: String) {
+    /** [confirm] names what is done, such as "Delete"; [text] what it is done to, if the title does not. */
+    operator fun invoke(title: String, confirm: String, text: String? = null, onConfirm: () -> Unit) = overlays.show {
+        ConfirmSheet(
+            title = title, text = text, confirm = confirm,
+            onConfirm = {
+                overlays.dismiss()
+                onConfirm()
+            },
+            dismiss = cancel, onDismiss = overlays::dismiss,
         )
     }
 }
 
-/** A list row of fixed height: a bold line, an optional second line, and something at the end. */
+/** An [Ask] whose question goes away with the screen that asked it, as when a call comes in. */
 @Composable
-fun ListRow(
-    title: String,
-    detail: String? = null,
-    bold: Boolean = true,
-    onClick: (() -> Unit)? = null,
-    trailing: @Composable RowScope.() -> Unit = {},
-) {
-    Row(
-        // As high as its lines need, and no less than a finger: one line is 56dp, as in Messages' settings.
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            TextMMD(
-                title, style = MaterialTheme.typography.titleMedium, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (detail != null) TextMMD(detail, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        trailing()
-    }
-    DottedDivider()
+fun rememberAsk(): Ask {
+    val overlays = LocalOverlays.current
+    val cancel = stringResource(R.string.cancel)
+    DisposableEffect(overlays) { onDispose { overlays.dismiss() } }
+    return remember(overlays, cancel) { Ask(overlays, cancel) }
 }
-
-/** A row that opens another screen. */
-@Composable
-fun NavRow(title: String, detail: String? = null, onClick: () -> Unit) =
-    ListRow(title, detail, onClick = onClick) { Icon(Icons.Chevron, null, Modifier.size(24.dp)) }
-
-@Composable
-fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) =
-    ListRow(title, onClick = { onChange(!checked) }) { SwitchMMD(checked = checked, onCheckedChange = onChange) }
-
-/** One of several exclusive choices; the chosen one carries a tick. */
-@Composable
-fun ChoiceRow(title: String, selected: Boolean, onClick: () -> Unit) =
-    ListRow(title, bold = selected, onClick = onClick) { if (selected) Icon(Icons.Check, stringResource(R.string.selected), Modifier.size(26.dp)) }
-
-/**
- * The main action of a screen: filled once it can be taken, an outline until then. MMD greys out a
- * button that is not ready, and the panel can only show grey as a pattern of dots.
- */
-@Composable
-fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    ButtonMMD(
-        onClick, modifier.height(56.dp), enabled,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Black, contentColor = Color.White,
-            disabledContainerColor = Color.White, disabledContentColor = Color.Black,
-        ),
-        border = BorderStroke(ButtonDefaultsMMD.borderWidth, Color.Black),
-    ) {
-        TextMMD(text, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-    }
-}
-
-@Composable
-fun SecondaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    OutlinedButtonMMD(onClick, modifier.height(56.dp), enabled) {
-        TextMMD(text, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-    }
-}
-
-/**
- * A short word that something worked, low on the screen, gone after a moment or a tap. One bordered
- * box without shadow or animation, so the display draws it and takes it away cleanly.
- */
-@Composable
-fun Notice(key: Any, text: String, onDismiss: () -> Unit) {
-    LaunchedEffect(key) {
-        kotlinx.coroutines.delay(NOTICE_MILLIS)
-        onDismiss()
-    }
-    Box(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
-        val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
-        Box(
-            Modifier
-                .background(Color.White, shape)
-                .border(2.dp, Color.Black, shape)
-                .clickable(onClick = onDismiss)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-        ) {
-            TextMMD(
-                text, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-        }
-    }
-}
-
-private const val NOTICE_MILLIS = 2500L

@@ -11,3 +11,6 @@ dependencyResolutionManagement {
 }
 rootProject.name = "still"
 include(":app", ":still-ui", ":signal-bridge")
+// The building blocks of every screen, a git submodule: https://github.com/Serigalan/kompakt-kit
+include(":kit")
+project(":kit").projectDir = file("kompakt-kit/kit")

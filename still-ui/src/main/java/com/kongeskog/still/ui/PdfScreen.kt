@@ -4,12 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -22,11 +23,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
-import com.mudita.mmd.components.divider.HorizontalDividerMMD
+import com.serigalan.kompakt.kit.Rule
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * The pages of one PDF, drawn by Android's own renderer. It opens one page at a time and is not
@@ -82,7 +82,7 @@ private class PdfPages private constructor(private val fd: ParcelFileDescriptor,
 
 /**
  * A PDF shown like pictures: page under page at the screen's width, drawn only as it scrolls into
- * view. The line above the title says which page is in view. Null [file] while it is being
+ * view. The line below the title says which page is in view. Null [file] while it is being
  * prepared; [onCannotShow] when the renderer cannot open it.
  */
 @Composable
@@ -108,12 +108,12 @@ fun PdfScreen(title: String, file: File?, onBack: () -> Unit, onCannotShow: () -
         }
     }
     // A page at a time: a page taller than the screen is first shown to its end.
-    val overlap = with(LocalDensity.current) { 48.dp.toPx() }
-    PagedByKeys { forward ->
+    val overlap = with(LocalDensity.current) { Overlap.toPx() }
+    val turn: suspend (Boolean) -> Unit = turn@{ forward ->
         val info = list.layoutInfo
         val start = info.viewportStartOffset
         val end = info.viewportEndOffset
-        val shown = info.visibleItemsInfo.firstOrNull { it.index == current } ?: return@PagedByKeys
+        val shown = info.visibleItemsInfo.firstOrNull { it.index == current } ?: return@turn
         val step = (end - start - overlap).coerceAtLeast((end - start) / 2f)
         if (forward) {
             val hidden = shown.offset + shown.size - end
@@ -131,7 +131,8 @@ fun PdfScreen(title: String, file: File?, onBack: () -> Unit, onCannotShow: () -
         if (doc == null) return@Screen
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val width = with(LocalDensity.current) { maxWidth.roundToPx() }
-            LazyColumn(Modifier.fillMaxSize().pagedSwipe(list), state = list, contentPadding = pageRoom()) {
+            // Room below the last page, so that it can start at the top as the others do.
+            LazyColumn(Modifier.fillMaxSize().turnedBy(turn), state = list, contentPadding = PaddingValues(bottom = maxHeight)) {
                 items(doc.ratios.size) { i ->
                     val image by produceState<ImageBitmap?>(null, doc, i, width) {
                         value = withContext(Dispatchers.IO) { doc.render(i, width) }
@@ -139,7 +140,7 @@ fun PdfScreen(title: String, file: File?, onBack: () -> Unit, onCannotShow: () -
                     Box(Modifier.fillMaxWidth().aspectRatio(doc.ratios[i].coerceAtLeast(0.25f))) {
                         image?.let { Image(it, stringResource(R.string.page_of, i + 1, doc.ratios.size), Modifier.fillMaxSize()) }
                     }
-                    if (i < doc.ratios.lastIndex) HorizontalDividerMMD()
+                    if (i < doc.ratios.lastIndex) Rule()
                 }
             }
         }
