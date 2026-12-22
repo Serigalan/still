@@ -1,14 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Still's icon: a round speech bubble with its tail at the lower left, in a rounded square like Mudita's own app icons. -->
+<!-- Sotto's icon: a round, dashed speech bubble with its tail at the lower left, in a rounded square like Mudita's own app icons. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
     <path android:fillColor="#FFFFFF" android:pathData="M25.67,0H82.33A25.67,25.67 0 0 1 108,25.67V82.33A25.67,25.67 0 0 1 82.33,108H25.67A25.67,25.67 0 0 1 0,82.33V25.67A25.67,25.67 0 0 1 25.67,0Z" />
     <path android:fillColor="#000000" android:fillType="evenOdd" android:pathData="M25.67,0H82.33A25.67,25.67 0 0 1 108,25.67V82.33A25.67,25.67 0 0 1 82.33,108H25.67A25.67,25.67 0 0 1 0,82.33V25.67A25.67,25.67 0 0 1 25.67,0ZM25.67,3.33A22.33,22.33 0 0 0 3.33,25.67V82.33A22.33,22.33 0 0 0 25.67,104.67H82.33A22.33,22.33 0 0 0 104.67,82.33V25.67A22.33,22.33 0 0 0 82.33,3.33Z" />
-    <!-- The stroke is 3.3 after scaling, the same weight as the border. -->
-    <group android:pivotX="54.6" android:pivotY="51.2" android:scaleX="0.7" android:scaleY="0.7" android:translateX="-0.6" android:translateY="2.8">
-        <path android:strokeColor="#000000" android:strokeWidth="4.76" android:strokeLineJoin="round" android:strokeLineCap="round"
-            android:fillColor="#00000000"
-            android:pathData="M41.3,77.2A30,30 0,1 0,28,65L26,82Z" />
-    </group>
+    <!-- A vector has no dashed strokes, so every dash is drawn: the tail in one piece, then seven equal dashes
+         of 32.1 degrees with gaps of 12.6 degrees, clockwise on a circle of radius 21 around 54,53.5. -->
+    <path android:strokeColor="#000000" android:strokeWidth="4.7" android:strokeLineJoin="round" android:strokeLineCap="butt"
+        android:fillColor="#00000000"
+        android:pathData="M45.13,72.53L33.9,75.43L35.81,64
+            M33.97,59.8A21,21 0 0 1 33.68,48.19
+            M35.32,43.91A21,21 0 0 1 43.27,35.45
+            M47.45,33.55A21,21 0 0 1 59.05,33.12
+            M63.36,34.7A21,21 0 0 1 71.91,42.54
+            M73.87,46.7A21,21 0 0 1 74.45,58.29
+            M72.92,62.62A21,21 0 0 1 65.19,71.27
+            M61.06,73.28A21,21 0 0 1 49.47,74.01" />
 </vector>
