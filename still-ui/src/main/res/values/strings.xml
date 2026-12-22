@@ -60,7 +60,6 @@
     <string name="new_item">New</string>
     <string name="new_code">New code</string>
     <string name="new_group">New group</string>
-    <string name="new_message">New message</string>
     <string name="no_conversations_yet_tap_to_write_to_som">No conversations yet. Tap + to write to someone.</string>
     <string name="no_messages_exchanged_yet">No messages exchanged yet</string>
     <string name="no_name_or_message">No name or message</string>
@@ -104,6 +103,7 @@
     <string name="this_device">This device</string>
     <string name="transfer_history">Transfer history</string>
     <string name="try_again">Try again</string>
+    <string name="send_again">Send again</string>
     <string name="typing_indicators">Typing indicators</string>
     <string name="unnamed_device">Unnamed device</string>
     <string name="up_to_date">Up to date</string>
@@ -171,7 +171,7 @@
     <string name="open_with">Open with another app</string>
     <string name="page_not_loaded">The page could not be loaded.</string>
     <string name="call_links">Call links</string>
-    <string name="new_call_link">New call link</string>
+    <string name="new_call_link">Create call link</string>
     <string name="open_call_link">Open a call link</string>
     <string name="paste_call_link">Paste a Signal call link</string>
     <string name="call_link">Call link</string>
@@ -285,6 +285,7 @@
     <string name="request_deleted">Conversation deleted</string>
     <string name="block_unknown">Block unknown people</string>
     <string name="search_name_or_number">Name or number</string>
+    <string name="search_contacts">Search contacts</string>
     <string name="find_by_username">Find by username</string>
     <string name="find_by_phone_number">Find by phone number</string>
     <string name="find_username">Username</string>
@@ -374,7 +375,7 @@
     <string name="backup_no_key">Sotto doesn\'t have this account\'s recovery key. Link Sotto to Signal again to make backups.</string>
     <string name="last_backup">Last backup</string>
     <string name="backup_never">None yet</string>
-    <string name="create_backup">Create backup</string>
+    <string name="create_backup">Back up now</string>
     <string name="backup_running">In progress…</string>
     <string name="backup_done">Backup created</string>
     <string name="backup_failed">Backup failed</string>

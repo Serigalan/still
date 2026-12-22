@@ -57,18 +57,25 @@ import com.serigalan.kompakt.kit.rememberPagedState
 
 data class ContactItem(val id: Long, val name: String, val number: String?)
 
-/** People to start a conversation with, narrowed as a name is typed. */
+/** What can be started from the conversation list: a conversation, a group or a call link. */
+@Composable
+fun CreateScreen(onBack: () -> Unit, onContacts: () -> Unit, onFind: (FindMode) -> Unit, onNewGroup: () -> Unit, onCallLink: () -> Unit) {
+    Screen(stringResource(R.string.create), onBack) {
+        PagedList(rememberPagedState(), inset = false) {
+            MenuRow(stringResource(R.string.search_contacts), onContacts)
+            MenuRow(stringResource(R.string.find_by_username), { onFind(FindMode.Username) })
+            MenuRow(stringResource(R.string.find_by_phone_number), { onFind(FindMode.PhoneNumber) })
+            MenuRow(stringResource(R.string.new_group), onNewGroup)
+            MenuRow(stringResource(R.string.new_call_link), onCallLink)
+        }
+    }
+}
+
+/** People to pick one from, narrowed as a name is typed. */
 @Composable
 fun ContactsScreen(
-    contacts: List<ContactItem>, onBack: () -> Unit, title: String = stringResource(R.string.new_message),
-    /** Set where starting a group is offered. */
-    onNewGroup: (() -> Unit)? = null,
-    /** Set where creating or joining Signal Call Links is offered. */
-    onCallLinks: (() -> Unit)? = null,
-    /**
-     * Set where someone can be looked up on Signal by phone number or username, as in Signal's
-     * "Find by": given what was typed, or "" to type it on the next screen.
-     */
+    contacts: List<ContactItem>, onBack: () -> Unit, title: String = stringResource(R.string.search_header_contacts),
+    /** Set where a phone number or username that was typed can be looked up on Signal, as in Signal's "Find by". */
     onFind: ((FindMode, String) -> Unit)? = null,
     onOpen: (Long) -> Unit,
 ) {
@@ -86,20 +93,11 @@ fun ContactsScreen(
         )
         EntryList(
             buildList {
-                fun way(key: String, label: Int, detail: String? = null, onClick: () -> Unit) =
-                    add(Entry(key) { MenuRow(stringResource(label), onClick, detail) })
-                if (typed.isEmpty()) {
-                    if (onNewGroup != null) way("group", R.string.new_group, onClick = onNewGroup)
-                    if (onCallLinks != null) way("call_links", R.string.call_links, onClick = onCallLinks)
-                    if (onFind != null) {
-                        way("find_username", R.string.find_by_username) { onFind(FindMode.Username, "") }
-                        way("find_number", R.string.find_by_phone_number) { onFind(FindMode.PhoneNumber, "") }
-                    }
-                }
                 shown.forEach { contact -> add(Entry(contact.id) { EntryRow(contact.name, contact.number, onClick = { onOpen(contact.id) }) }) }
                 // What was typed, if it can be a number or a username, after the contacts it matches.
-                if (onFind != null && looksLikePhoneNumber(typed)) way("find_typed_number", R.string.find_by_phone_number, typed) { onFind(FindMode.PhoneNumber, typed) }
-                if (onFind != null && looksLikeUsername(typed)) way("find_typed_username", R.string.find_by_username, typed) { onFind(FindMode.Username, typed) }
+                fun find(mode: FindMode, label: Int) = add(Entry(mode) { MenuRow(stringResource(label), { onFind?.invoke(mode, typed) }, typed) })
+                if (onFind != null && looksLikePhoneNumber(typed)) find(FindMode.PhoneNumber, R.string.find_by_phone_number)
+                if (onFind != null && looksLikeUsername(typed)) find(FindMode.Username, R.string.find_by_username)
             },
             typed, Modifier.weight(1f),
         )
@@ -582,12 +580,13 @@ fun CallLinksScreen(
     }
 }
 
-/** Creates a new Signal Call Link with an optional name and approval requirement. */
+/** Creates a new Signal Call Link with an optional name and approval requirement; below it, the way to those there are. */
 @Composable
 fun CreateCallLinkScreen(
     busy: Boolean,
     error: String?,
     onBack: () -> Unit,
+    onLinks: () -> Unit,
     onCreate: (name: String, requireApproval: Boolean) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
@@ -602,8 +601,9 @@ fun CreateCallLinkScreen(
             if (error != null) Problem(error)
             PrimaryButton(
                 stringResource(if (busy) R.string.creating else R.string.create), { onCreate(name.trim(), requireApproval) },
-                Modifier.acrossPage(), enabled = !busy,
+                Modifier.acrossPage().padding(bottom = 12.dp), enabled = !busy,
             )
+            MenuRow(stringResource(R.string.call_links), onLinks)
         }
     }
 }

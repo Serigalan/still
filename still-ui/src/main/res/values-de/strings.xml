@@ -60,7 +60,6 @@
     <string name="new_item">Neu</string>
     <string name="new_code">Neuer Code</string>
     <string name="new_group">Neue Gruppe</string>
-    <string name="new_message">Neue Nachricht</string>
     <string name="no_conversations_yet_tap_to_write_to_som">Noch keine Unterhaltungen. Tippe auf +, um jemandem zu schreiben.</string>
     <string name="no_messages_exchanged_yet">Noch keine Nachrichten ausgetauscht</string>
     <string name="no_name_or_message">Kein Name, keine Nachricht</string>
@@ -104,6 +103,7 @@
     <string name="this_device">Dieses Gerät</string>
     <string name="transfer_history">Verlauf übertragen</string>
     <string name="try_again">Erneut versuchen</string>
+    <string name="send_again">Erneut senden</string>
     <string name="typing_indicators">Tippanzeigen</string>
     <string name="unnamed_device">Unbenanntes Gerät</string>
     <string name="up_to_date">Aktuell</string>
@@ -171,7 +171,7 @@
     <string name="open_with">Mit anderer App öffnen</string>
     <string name="page_not_loaded">Die Seite konnte nicht geladen werden.</string>
     <string name="call_links">Anruflinks</string>
-    <string name="new_call_link">Neuer Anruflink</string>
+    <string name="new_call_link">Anruflink erstellen</string>
     <string name="open_call_link">Anruflink öffnen</string>
     <string name="paste_call_link">Signal-Anruflink einfügen</string>
     <string name="call_link">Anruflink</string>
@@ -285,8 +285,9 @@
     <string name="request_deleted">Unterhaltung gelöscht</string>
     <string name="block_unknown">Unbekannte blockieren</string>
     <string name="search_name_or_number">Name oder Nummer</string>
-    <string name="find_by_username">Nach Nutzernamen suchen</string>
-    <string name="find_by_phone_number">Nach Telefonnummer suchen</string>
+    <string name="search_contacts">Kontakte durchsuchen</string>
+    <string name="find_by_username">Nutzernamen suchen</string>
+    <string name="find_by_phone_number">Telefonnummer suchen</string>
     <string name="find_username">Nutzername</string>
     <string name="find_phone_number">Telefonnummer</string>
     <string name="find_username_hint">Gib einen Nutzernamen gefolgt von einem Punkt und den dazugehörigen Ziffern ein.</string>
@@ -374,7 +375,7 @@
     <string name="backup_no_key">Sotto kennt den Wiederherstellungsschlüssel dieses Kontos nicht. Verknüpfe Sotto erneut mit Signal, um Backups zu erstellen.</string>
     <string name="last_backup">Letztes Backup</string>
     <string name="backup_never">Noch keins</string>
-    <string name="create_backup">Backup erstellen</string>
+    <string name="create_backup">Backup jetzt erstellen</string>
     <string name="backup_running">In Bearbeitung …</string>
     <string name="backup_done">Backup erstellt</string>
     <string name="backup_failed">Backup fehlgeschlagen</string>

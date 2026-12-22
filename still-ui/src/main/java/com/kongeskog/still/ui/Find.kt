@@ -45,7 +45,7 @@ fun FindScreen(mode: FindMode, initial: String, state: FindUi, onBack: () -> Uni
     val find = { if (text.isNotEmpty() && !busy) { asked = text; onFind(text) } }
     val phone = mode == FindMode.PhoneNumber
     val name = stringResource(if (phone) R.string.find_phone_number else R.string.find_username)
-    Screen(name, onBack, label = stringResource(R.string.new_message)) {
+    Screen(stringResource(if (phone) R.string.find_by_phone_number else R.string.find_by_username), onBack) {
         PagedList(rememberPagedState(), Modifier.weight(1f), inset = false) {
             InputField(
                 null, field, { field = it }, hint = name, enabled = !busy,

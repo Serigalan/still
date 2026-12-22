@@ -51,6 +51,7 @@ import com.kongeskog.still.ui.SearchScreen
 import com.kongeskog.still.ui.RecordingUi
 import com.kongeskog.still.ui.ContactItem
 import com.kongeskog.still.ui.ContactsScreen
+import com.kongeskog.still.ui.CreateScreen
 import com.kongeskog.still.ui.ConversationListScreen
 import com.kongeskog.still.ui.ConversationScreen
 import com.kongeskog.still.ui.DetailsScreen
@@ -154,7 +155,8 @@ class DemoActivity : ComponentActivity() {
                     "newpoll" -> NewPollScreen({}) { _, _, _ -> }
                     "details" -> DetailsScreen(DetailsUi(title = "Book club", label = "Group · 4 members", isGroup = true, timer = "1 wk", canEdit = true, muted = false, pinned = true, canLeave = true, members = people), {}, {}, {}, {}, {}, {})
                     "timer" -> TimerScreen(604800, { if (it == 0) "Off" else "$it s" }, {}, {})
-                    "contacts" -> ContactsScreen(people, {}, onNewGroup = {}, onCallLinks = {}) {}
+                    "create" -> CreateScreen({}, {}, {}, {}, {})
+                    "contacts" -> ContactsScreen(people, {}, onFind = { _, _ -> }) {}
                     "newgroup" -> NewGroupScreen(people, false, {}) { _, _ -> }
                     "chat-group-call" -> ConversationScreen(
                         "Book club", "Signal · 1 wk",

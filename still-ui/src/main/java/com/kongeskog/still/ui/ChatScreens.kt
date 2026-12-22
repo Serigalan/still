@@ -104,6 +104,7 @@ import com.serigalan.kompakt.kit.FolderRow
 import com.serigalan.kompakt.kit.GlyphButton
 import com.serigalan.kompakt.kit.Glyphs
 import com.serigalan.kompakt.kit.HeaderAction
+import com.serigalan.kompakt.kit.HoldMessages
 import com.serigalan.kompakt.kit.Ink
 import com.serigalan.kompakt.kit.InputField
 import com.serigalan.kompakt.kit.KitType
@@ -152,7 +153,7 @@ fun ConversationListScreen(
     val actions = if (onBack != null) emptyList() else listOf(
         HeaderAction(Glyphs.Search, stringResource(R.string.search), onClick = onSearch),
         HeaderAction(Glyphs.Settings, stringResource(R.string.settings), onClick = onSettings),
-        HeaderAction(Glyphs.Add, stringResource(R.string.new_message), style = HeaderAction.Style.FILLED, onClick = onNew),
+        HeaderAction(Glyphs.Add, stringResource(R.string.create), style = HeaderAction.Style.FILLED, onClick = onNew),
     )
     val request = stringResource(R.string.request_label)
     Screen(stringResource(if (onBack != null) R.string.archived else R.string.chats), onBack, actions = actions) {
@@ -528,6 +529,7 @@ private fun RequestBar(name: String, onAnswer: (RequestChoice) -> Unit) {
     val blockTitle = stringResource(R.string.ask_block, name)
     val delete = stringResource(R.string.request_delete)
     val deleteTitle = stringResource(R.string.ask_delete_conversation)
+    HoldMessages()
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextMMD(stringResource(R.string.request_title, name), style = KitType.Name, maxLines = 2, overflow = TextOverflow.Ellipsis)
         TextMMD(stringResource(R.string.request_hint), style = KitType.BodySmall)
@@ -673,6 +675,7 @@ private fun Bubble(
                 )
             }
             if (item.poll != null) PollOptions(item.poll, style, onVote = { onVote(item.id, it) }, onVotes = { onPollVotes(item.id) }, onLongClick = openMessage)
+            if (item.failed) InlineButton(stringResource(R.string.send_again), { onRetry(item.id) }, Modifier.padding(top = 8.dp).fillMaxWidth(), Glyphs.Send)
         }
         if (item.reactions != null) {
             Spacer(Modifier.height(4.dp))
@@ -687,12 +690,9 @@ private fun Bubble(
         }
         if (item.footer.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
-            if (item.failed) {
-                Box(Modifier.height(48.dp).clickable { onRetry(item.id) }.padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) {
-                    TextMMD(item.footer, style = KitType.Heading)
-                }
-            } else {
-                TextMMD(item.footer, Modifier.padding(horizontal = 4.dp), style = KitType.Caption)
+            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (item.failed) Icon(Glyphs.Warning, null, Modifier.padding(end = 4.dp).size(18.dp))
+                TextMMD(item.footer, style = if (item.failed) SmallBold else KitType.Caption)
             }
         }
     }

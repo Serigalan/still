@@ -82,7 +82,7 @@ fun BackupScreen(
         BackupPage.Key -> stringResource(R.string.recovery_key_title)
     }
     Screen(title, onBack) {
-        PagedList(rememberPagedState(page), inset = false) {
+        PagedList(rememberPagedState(page), Modifier.weight(1f), inset = false) {
             when (page) {
                 BackupPage.Main -> {
                     if (!state.hasKey) {
@@ -96,11 +96,6 @@ fun BackupScreen(
                     MenuRow(stringResource(R.string.view_recovery_key), { onOpen(BackupPage.Key) })
                     EntryRow(stringResource(R.string.last_backup), state.problem ?: state.last ?: stringResource(R.string.backup_never))
                     MenuRow(stringResource(R.string.restore_backup), onRestore)
-                    PrimaryButton(
-                        stringResource(if (state.running) R.string.backup_running else R.string.create_backup), onBackUpNow,
-                        Modifier.acrossPage(),
-                        enabled = state.folder != null && !state.running,
-                    )
                 }
                 BackupPage.Frequency -> BackupFrequency.entries.forEach { f ->
                     ChoiceRow(frequencyLabel(f), state.frequency == f, { onFrequency(f) })
@@ -120,6 +115,13 @@ fun BackupScreen(
                     }
                 }
             }
+        }
+        // Below the pages, so that it is there on each of them.
+        if (page == BackupPage.Main && state.hasKey) {
+            PrimaryButton(
+                stringResource(if (state.running) R.string.backup_running else R.string.create_backup), onBackUpNow,
+                Modifier.fillMaxWidth().padding(16.dp, 8.dp), enabled = state.folder != null && !state.running,
+            )
         }
     }
 }

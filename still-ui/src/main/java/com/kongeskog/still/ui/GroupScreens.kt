@@ -21,6 +21,7 @@ import com.mudita.mmd.components.text.TextMMD
 import com.serigalan.kompakt.kit.ActionRow
 import com.serigalan.kompakt.kit.ButtonSize
 import com.serigalan.kompakt.kit.EntryRow
+import com.serigalan.kompakt.kit.HoldMessages
 import com.serigalan.kompakt.kit.InputField
 import com.serigalan.kompakt.kit.KitType
 import com.serigalan.kompakt.kit.MenuRow
@@ -166,6 +167,7 @@ fun GroupBarView(bar: GroupBar, onChoice: (GroupBarChoice) -> Unit) {
     val ask = rememberAsk()
     val title = stringResource(R.string.ask_decline_invite)
     val decline = stringResource(R.string.decline)
+    if (bar is GroupBar.Invited || bar == GroupBar.Requested) HoldMessages()
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (bar) {
             is GroupBar.Invited -> {

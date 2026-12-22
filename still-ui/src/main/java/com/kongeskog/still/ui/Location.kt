@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -122,7 +121,7 @@ fun LocationScreen(
     }
 }
 
-/** Below a message that links to a place: opens it in a map app on the phone. */
+/** Below a message that links to a place, as wide as the message: opens it in a map app on the phone. */
 @Composable
 fun MapButton(onClick: () -> Unit) =
-    InlineButton(stringResource(R.string.show_on_map), onClick, Modifier.padding(top = 8.dp).widthIn(min = 200.dp), Glyphs.Place)
+    InlineButton(stringResource(R.string.show_on_map), onClick, Modifier.padding(top = 8.dp).fillMaxWidth(), Glyphs.Place)

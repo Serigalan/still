@@ -88,6 +88,7 @@ import com.kongeskog.still.ui.ConversationScreen
 import com.kongeskog.still.ui.ThreadItem
 import com.kongeskog.still.ui.ContactItem
 import com.kongeskog.still.ui.ContactsScreen
+import com.kongeskog.still.ui.CreateScreen
 import com.kongeskog.still.ui.SettingsScreen
 import com.kongeskog.still.ui.SettingsUi
 import com.kongeskog.still.ui.SettingsActions
@@ -269,6 +270,8 @@ private sealed interface Nav {
     /** A sent HTML file, shown as a page. */
     data class HtmlFile(val file: com.kongeskog.still.bridge.ChatAttachment) : Nav
     data class Pdf(val file: com.kongeskog.still.bridge.ChatAttachment) : Nav
+    /** What can be started: a conversation, a group or a call link. */
+    data object Create : Nav
     data object Contacts : Nav
     data class Settings(val page: SettingsPage) : Nav
     data object Scan : Nav
@@ -351,7 +354,7 @@ class MainActivity : ComponentActivity() {
     private val overlays = Overlays()
 
     /** A short word that something worked, at the foot of whatever screen is shown. */
-    private fun showNotice(text: String) = overlays.tell(text)
+    private fun showNotice(text: String, waits: Boolean = true) = overlays.tell(text, waits = waits)
 
     /** Set when a call notification is tapped to bring the active call screen back to the front. */
     private val requestedCall = mutableStateOf(false)
@@ -835,7 +838,7 @@ class MainActivity : ComponentActivity() {
                     // A connection problem matters most, then a running import, then a build that is getting old.
                     status = shownConnection?.let(client::connectionText) ?: history ?: getString(R.string.app_update_due).takeIf { client.updateDue },
                     onOpen = { push(if (com.kongeskog.still.bridge.Tasks.isChat(it)) Nav.TaskChat(it) else Nav.Chat(it)) },
-                    onNew = { push(Nav.Contacts) },
+                    onNew = { push(Nav.Create) },
                     onSettings = { push(Nav.Settings(SettingsPage.Main)) },
                     onSearch = { push(Nav.Search) },
                     onLongPress = {
@@ -1279,6 +1282,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            Nav.Create -> CreateScreen(
+                onBack = pop,
+                onContacts = { push(Nav.Contacts) },
+                onFind = { mode -> push(Nav.Find(mode, "")) },
+                onNewGroup = { push(Nav.NewGroup) },
+                onCallLink = { push(Nav.CreateCallLink) },
+            )
             Nav.Contacts -> {
                 val contacts by remember { client.contacts() }.collectAsState(lastContacts)
                 if (contacts != null) lastContacts = contacts
@@ -1287,13 +1297,11 @@ class MainActivity : ComponentActivity() {
                 ContactsScreen(
                     contactItems,
                     onBack = pop,
-                    onNewGroup = { pop(); push(Nav.NewGroup) },
-                    onCallLinks = { pop(); push(Nav.CallLinks) },
                     onFind = { mode, text -> push(Nav.Find(mode, text)) },
                     onOpen = { id ->
                         scope.launch {
                             val thread = runCatching { client.threadWith(id) }.getOrNull() ?: return@launch
-                            pop(); push(Nav.Chat(thread))
+                            stack.clear(); stack.addAll(listOf(Nav.Threads, Nav.Chat(thread)))
                         }
                     },
                 )
@@ -1423,7 +1431,8 @@ class MainActivity : ComponentActivity() {
                 CallLinksScreen(
                     links = items,
                     onBack = pop,
-                    onCreate = { push(Nav.CreateCallLink) },
+                    // The list is opened from there.
+                    onCreate = { if (stack.getOrNull(stack.lastIndex - 1) == Nav.CreateCallLink) pop() else push(Nav.CreateCallLink) },
                     onOpenLink = { push(Nav.OpenCallLink) },
                     onSelect = { push(Nav.CallLinkDetails(it)) },
                 )
@@ -1431,15 +1440,13 @@ class MainActivity : ComponentActivity() {
             Nav.CreateCallLink -> {
                 var busy by remember { mutableStateOf(false) }
                 var error by remember { mutableStateOf<String?>(null) }
-                CreateCallLinkScreen(busy, error, onBack = pop) { name, requireApproval ->
+                CreateCallLinkScreen(busy, error, onBack = pop, onLinks = { push(Nav.CallLinks) }) { name, requireApproval ->
                     busy = true
                     error = null
                     scope.launch {
                         when (val res = client.createCallLink(name, requireApproval)) {
                             is CallLinkCreateResult.Created -> {
-                                busy = false
-                                pop()
-                                push(Nav.CallLinkDetails(res.link.roomId))
+                                stack.clear(); stack.addAll(listOf(Nav.Threads, Nav.CallLinkDetails(res.link.roomId)))
                             }
                             is CallLinkCreateResult.Failed -> {
                                 busy = false
@@ -1966,7 +1973,7 @@ class MainActivity : ComponentActivity() {
                     items += BubbleItem(
                         m.id, m.outgoing, m.sender, m.body,
                         footer = when {
-                            failed -> getString(R.string.app_not_sent_tap_to_retry)
+                            failed -> getString(R.string.app_not_sent)
                             showFooter -> (if (m.edited) getString(R.string.app_edited) else "") + timeOfDay(m.sentAt) + if (m.outgoing) mark(m.status) else ""
                             else -> ""
                         },
@@ -2069,7 +2076,8 @@ class MainActivity : ComponentActivity() {
                         }
                         val done = client.answerRequest(id, answer)
                         when {
-                            !done -> showNotice(getString(R.string.app_not_sent))
+                            // The request is still there to be answered, so this is said beside it.
+                            !done -> showNotice(getString(R.string.app_not_sent), waits = false)
                             choice == RequestChoice.Block -> { showNotice(getString(com.kongeskog.still.ui.R.string.request_blocked)); onBack() }
                             choice == RequestChoice.Delete -> { showNotice(getString(com.kongeskog.still.ui.R.string.request_deleted)); onBack() }
                         }

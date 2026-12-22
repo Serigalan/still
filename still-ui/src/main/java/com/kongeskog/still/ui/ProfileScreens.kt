@@ -17,12 +17,12 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mudita.mmd.components.text.TextMMD
-import com.serigalan.kompakt.kit.ActionRow
 import com.serigalan.kompakt.kit.InputField
 import com.serigalan.kompakt.kit.KitType
 import com.serigalan.kompakt.kit.MenuRow
 import com.serigalan.kompakt.kit.PagedList
 import com.serigalan.kompakt.kit.PrimaryButton
+import com.serigalan.kompakt.kit.SecondaryButton
 import com.serigalan.kompakt.kit.rememberPagedState
 
 /** The longest given or family name Signal's apps take. */
@@ -128,7 +128,9 @@ fun UsernameScreen(current: String?, save: SaveUi, onBack: () -> Unit, onSave: (
             Paragraph(stringResource(R.string.username_rules), KitType.BodySmall)
             val next = if (number.isBlank()) nickname else "$nickname.$number"
             SaveButton(save, enabled = nickname.length >= 3 && next != current) { onSave(nickname, number) }
-            if (current != null) ActionRow(stringResource(R.string.delete_username), { ask(title, delete, current, onDelete) })
+            if (current != null) {
+                SecondaryButton(stringResource(R.string.delete_username), { ask(title, delete, current, onDelete) }, Modifier.acrossPage(), enabled = !save.busy)
+            }
         }
     }
 }
