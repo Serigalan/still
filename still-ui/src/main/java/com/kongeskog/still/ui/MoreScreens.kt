@@ -36,6 +36,7 @@ import com.serigalan.kompakt.kit.ConversationRow
 import com.serigalan.kompakt.kit.EmptyState
 import com.serigalan.kompakt.kit.EntryRow
 import com.serigalan.kompakt.kit.Glyphs
+import com.serigalan.kompakt.kit.Header
 import com.serigalan.kompakt.kit.HeaderAction
 import com.serigalan.kompakt.kit.InputField
 import com.serigalan.kompakt.kit.KitType
@@ -52,14 +53,18 @@ import com.serigalan.kompakt.kit.SecondaryButton
 import com.serigalan.kompakt.kit.SectionHeading
 import com.serigalan.kompakt.kit.SwitchRow
 import com.serigalan.kompakt.kit.VolumeKeys
+import com.serigalan.kompakt.kit.backAction
 import com.serigalan.kompakt.kit.pagedItem
 import com.serigalan.kompakt.kit.rememberPagedState
 
 data class ContactItem(val id: Long, val name: String, val number: String?)
 
-/** What can be started from the conversation list: a conversation, a group or a call link. */
+/** What can be started from the conversation list: a conversation, a group or a call link; and the call links there are. */
 @Composable
-fun CreateScreen(onBack: () -> Unit, onContacts: () -> Unit, onFind: (FindMode) -> Unit, onNewGroup: () -> Unit, onCallLink: () -> Unit) {
+fun CreateScreen(
+    onBack: () -> Unit, onContacts: () -> Unit, onFind: (FindMode) -> Unit, onNewGroup: () -> Unit,
+    onCallLink: () -> Unit, onCallLinks: () -> Unit,
+) {
     Screen(stringResource(R.string.create), onBack) {
         PagedList(rememberPagedState(), inset = false) {
             MenuRow(stringResource(R.string.search_contacts), onContacts)
@@ -67,6 +72,7 @@ fun CreateScreen(onBack: () -> Unit, onContacts: () -> Unit, onFind: (FindMode) 
             MenuRow(stringResource(R.string.find_by_phone_number), { onFind(FindMode.PhoneNumber) })
             MenuRow(stringResource(R.string.new_group), onNewGroup)
             MenuRow(stringResource(R.string.new_call_link), onCallLink)
+            MenuRow(stringResource(R.string.call_links), onCallLinks)
         }
     }
 }
@@ -74,7 +80,9 @@ fun CreateScreen(onBack: () -> Unit, onContacts: () -> Unit, onFind: (FindMode) 
 /** People to pick one from, narrowed as a name is typed. */
 @Composable
 fun ContactsScreen(
-    contacts: List<ContactItem>, onBack: () -> Unit, title: String = stringResource(R.string.search_header_contacts),
+    contacts: List<ContactItem>, onBack: () -> Unit,
+    /** What the contact is picked for, with the search field below; without it the field is in the header. */
+    title: String? = null,
     /** Set where a phone number or username that was typed can be looked up on Signal, as in Signal's "Find by". */
     onFind: ((FindMode, String) -> Unit)? = null,
     onOpen: (Long) -> Unit,
@@ -86,11 +94,14 @@ fun ContactsScreen(
         c.name.contains(typed, ignoreCase = true) ||
             (looksLikePhoneNumber(typed) && c.number?.filter(Char::isDigit)?.contains(digits) == true)
     }
-    Screen(title, onBack) {
-        SearchPill(
-            query, { query = it }, stringResource(if (onFind != null) R.string.search_name_or_number else R.string.search),
-            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-        )
+    val hint = stringResource(R.string.search_name_or_number)
+    Column(Modifier.fillMaxSize().background(Paper)) {
+        if (title == null) {
+            SearchHeader(query, { query = it }, hint, onBack)
+        } else {
+            Header(title, left = backAction(onBack))
+            SearchPill(query, { query = it }, hint, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        }
         EntryList(
             buildList {
                 shown.forEach { contact -> add(Entry(contact.id) { EntryRow(contact.name, contact.number, onClick = { onOpen(contact.id) }) }) }

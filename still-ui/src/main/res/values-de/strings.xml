@@ -189,7 +189,7 @@
     <string name="delete_link">Link löschen</string>
     <string name="link_in_use">Löschen während aktivem Anruf nicht möglich</string>
     <string name="no_call_links_yet">Noch keine Anruflinks. Erstelle einen, um andere zu einem Sprachanruf einzuladen.</string>
-    <string name="group_call_active">Gruppenanruf · %1$d im Anruf</string>
+    <string name="group_call">Gruppenanruf</string>
     <string name="in_call_count">%1$d im Anruf</string>
     <string name="wants_to_join">%1$s möchte beitreten</string>
     <string name="allow">Zulassen</string>
@@ -290,6 +290,8 @@
     <string name="find_by_phone_number">Telefonnummer suchen</string>
     <string name="find_username">Nutzername</string>
     <string name="find_phone_number">Telefonnummer</string>
+    <string name="country_code">Ländervorwahl</string>
+    <string name="search_country">Land oder Vorwahl</string>
     <string name="find_username_hint">Gib einen Nutzernamen gefolgt von einem Punkt und den dazugehörigen Ziffern ein.</string>
     <string name="find_next">Weiter</string>
     <string name="find_busy">Suche…</string>
@@ -375,7 +377,7 @@
     <string name="backup_no_key">Sotto kennt den Wiederherstellungsschlüssel dieses Kontos nicht. Verknüpfe Sotto erneut mit Signal, um Backups zu erstellen.</string>
     <string name="last_backup">Letztes Backup</string>
     <string name="backup_never">Noch keins</string>
-    <string name="create_backup">Backup jetzt erstellen</string>
+    <string name="create_backup">Backup erstellen</string>
     <string name="backup_running">In Bearbeitung …</string>
     <string name="backup_done">Backup erstellt</string>
     <string name="backup_failed">Backup fehlgeschlagen</string>

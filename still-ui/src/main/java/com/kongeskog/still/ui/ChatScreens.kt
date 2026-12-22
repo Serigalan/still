@@ -414,10 +414,10 @@ fun ConversationScreen(
             ) {
                 Icon(Glyphs.Phone, null, Modifier.size(24.dp))
                 Spacer(Modifier.width(10.dp))
-                TextMMD(
-                    stringResource(R.string.group_call_active, activeGroupCallCount), Modifier.weight(1f),
-                    style = KitType.Heading, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
+                Column(Modifier.weight(1f)) {
+                    TextMMD(stringResource(R.string.group_call), style = KitType.Heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextMMD(stringResource(R.string.in_call_count, activeGroupCallCount), style = KitType.BodySmall, maxLines = 1)
+                }
                 Spacer(Modifier.width(8.dp))
                 InlineButton(stringResource(R.string.join), onJoinGroupCall)
             }

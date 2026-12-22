@@ -189,7 +189,7 @@
     <string name="delete_link">Delete link</string>
     <string name="link_in_use">Cannot delete while call is active</string>
     <string name="no_call_links_yet">No call links yet. Create one to invite anyone to a voice call.</string>
-    <string name="group_call_active">Group call · %1$d in call</string>
+    <string name="group_call">Group call</string>
     <string name="in_call_count">%1$d in call</string>
     <string name="wants_to_join">%1$s wants to join</string>
     <string name="allow">Allow</string>
@@ -290,6 +290,8 @@
     <string name="find_by_phone_number">Find by phone number</string>
     <string name="find_username">Username</string>
     <string name="find_phone_number">Phone number</string>
+    <string name="country_code">Country code</string>
+    <string name="search_country">Country or code</string>
     <string name="find_username_hint">Enter a username followed by a dot and its set of numbers.</string>
     <string name="find_next">Next</string>
     <string name="find_busy">Searching…</string>
@@ -375,7 +377,7 @@
     <string name="backup_no_key">Sotto doesn\'t have this account\'s recovery key. Link Sotto to Signal again to make backups.</string>
     <string name="last_backup">Last backup</string>
     <string name="backup_never">None yet</string>
-    <string name="create_backup">Back up now</string>
+    <string name="create_backup">Create backup</string>
     <string name="backup_running">In progress…</string>
     <string name="backup_done">Backup created</string>
     <string name="backup_failed">Backup failed</string>

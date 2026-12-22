@@ -594,6 +594,8 @@ class MainActivity : ComponentActivity() {
         val stack = remember { mutableStateListOf<Nav>(Nav.Threads) }
         val push = { nav: Nav -> stack.add(nav); Unit }
         val pop = { if (stack.size > 1) stack.removeAt(stack.lastIndex); Unit }
+        // Between two pages that lead to each other: back to the one it was opened from.
+        val go = { nav: Nav -> if (stack.getOrNull(stack.lastIndex - 1) == nav) pop() else push(nav) }
         val top = stack.last()
         // Asked for on the welcome screen: the backup is read once Still is linked.
         LaunchedEffect(Unit) { if (Backups.takeRestoreAfterLink(this@MainActivity)) push(Nav.Restore) }
@@ -1000,8 +1002,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                // A number or username tapped in the list is looked up at once.
-                LaunchedEffect(top) { if (top.text.isNotBlank()) find(top.text) }
                 FindScreen(top.mode, top.text, state, onBack = pop, onFind = find)
             }
             is Nav.ForwardPick -> {
@@ -1288,6 +1288,7 @@ class MainActivity : ComponentActivity() {
                 onFind = { mode -> push(Nav.Find(mode, "")) },
                 onNewGroup = { push(Nav.NewGroup) },
                 onCallLink = { push(Nav.CreateCallLink) },
+                onCallLinks = { push(Nav.CallLinks) },
             )
             Nav.Contacts -> {
                 val contacts by remember { client.contacts() }.collectAsState(lastContacts)
@@ -1431,8 +1432,7 @@ class MainActivity : ComponentActivity() {
                 CallLinksScreen(
                     links = items,
                     onBack = pop,
-                    // The list is opened from there.
-                    onCreate = { if (stack.getOrNull(stack.lastIndex - 1) == Nav.CreateCallLink) pop() else push(Nav.CreateCallLink) },
+                    onCreate = { go(Nav.CreateCallLink) },
                     onOpenLink = { push(Nav.OpenCallLink) },
                     onSelect = { push(Nav.CallLinkDetails(it)) },
                 )
@@ -1440,7 +1440,7 @@ class MainActivity : ComponentActivity() {
             Nav.CreateCallLink -> {
                 var busy by remember { mutableStateOf(false) }
                 var error by remember { mutableStateOf<String?>(null) }
-                CreateCallLinkScreen(busy, error, onBack = pop, onLinks = { push(Nav.CallLinks) }) { name, requireApproval ->
+                CreateCallLinkScreen(busy, error, onBack = pop, onLinks = { go(Nav.CallLinks) }) { name, requireApproval ->
                     busy = true
                     error = null
                     scope.launch {

@@ -155,7 +155,7 @@ class DemoActivity : ComponentActivity() {
                     "newpoll" -> NewPollScreen({}) { _, _, _ -> }
                     "details" -> DetailsScreen(DetailsUi(title = "Book club", label = "Group · 4 members", isGroup = true, timer = "1 wk", canEdit = true, muted = false, pinned = true, canLeave = true, members = people), {}, {}, {}, {}, {}, {})
                     "timer" -> TimerScreen(604800, { if (it == 0) "Off" else "$it s" }, {}, {})
-                    "create" -> CreateScreen({}, {}, {}, {}, {})
+                    "create" -> CreateScreen({}, {}, {}, {}, {}, {})
                     "contacts" -> ContactsScreen(people, {}, onFind = { _, _ -> }) {}
                     "newgroup" -> NewGroupScreen(people, false, {}) { _, _ -> }
                     "chat-group-call" -> ConversationScreen(
