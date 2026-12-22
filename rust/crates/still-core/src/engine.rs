@@ -60,6 +60,7 @@ pub use group_admin::{GroupInfo, GroupLinkInfo, GroupStanding, JoinResult};
 mod profile;
 pub use profile::{Profile, ProfileResult};
 mod backup;
+mod cloud_backup;
 pub use backup::{BackupRead, BackupWrite};
 pub use still_signal::groups::{JoinInfo, LinkAccess, LinkProblem};
 

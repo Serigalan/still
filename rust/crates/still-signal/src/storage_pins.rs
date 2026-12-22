@@ -17,6 +17,7 @@ use prost::Message as _;
 use prost::encoding::{DecodeContext, WireType, decode_key, decode_varint, skip_field};
 
 use crate::cipher::parse_aci;
+use crate::cloud_backup::FREE_TIER;
 use crate::directory::{StorageKey, aes_256_gcm_decrypt_signal, aes_256_gcm_encrypt_signal};
 use crate::env::STORAGE_HTTP_HOST;
 use crate::proto::signalservice::account_record::{
@@ -47,6 +48,7 @@ const ACCOUNT_GIVEN_NAME: u32 = 2;
 const ACCOUNT_FAMILY_NAME: u32 = 3;
 const ACCOUNT_USERNAME: u32 = 33;
 const ACCOUNT_USERNAME_LINK: u32 = 35;
+const ACCOUNT_BACKUP_TIER: u32 = 40;
 const ACCOUNT_NOTE_TO_SELF_ARCHIVED: u32 = 5;
 const ACCOUNT_NOTE_TO_SELF_MARKED_UNREAD: u32 = 10;
 const CONTACT_ARCHIVED: u32 = 11;
@@ -103,11 +105,14 @@ pub struct AccountChange {
     pub name: Option<(String, String)>,
     /// A new username, or `Some(None)` to remove it.
     pub username: Option<Option<UsernameEntry>>,
+    /// Whether the account has cloud backups. Only Signal's free kind is written and removed: one
+    /// that was paid for is left to the app it was bought in.
+    pub cloud_backup: Option<bool>,
 }
 
 impl AccountChange {
     fn is_empty(&self) -> bool {
-        self.name.is_none() && self.username.is_none()
+        self.name.is_none() && self.username.is_none() && self.cloud_backup.is_none()
     }
 }
 
@@ -545,6 +550,15 @@ fn with_account(record: &[u8], change: &AccountChange) -> Result<Option<Vec<u8>>
                 expected.username = String::new();
                 expected.username_link = None;
             }
+        }
+    }
+    if let Some(on) = change.cloud_backup
+        && old.backup_tier.is_none_or(|tier| tier == FREE_TIER)
+    {
+        replaced.push(ACCOUNT_BACKUP_TIER);
+        expected.backup_tier = on.then_some(FREE_TIER);
+        if on {
+            prost::encoding::uint64::encode(ACCOUNT_BACKUP_TIER, &FREE_TIER, &mut added);
         }
     }
     if expected == old {
@@ -1168,6 +1182,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_cloud_backup_mark_comes_and_goes_alone() {
+        let server = Server::new(&[pin(&group(2))], &IKM);
+        let before = AccountRecord::decode(server.account_bytes().as_slice()).unwrap();
+        for on in [true, false] {
+            let change = AccountChange {
+                cloud_backup: Some(on),
+                ..Default::default()
+            };
+            let outcome = change_storage(&server, &key(), 1, &[], &[], &change)
+                .await
+                .unwrap();
+            assert!(matches!(outcome, PinOutcome::Written { .. }));
+            let bytes = server.account_bytes();
+            let after = AccountRecord::decode(bytes.as_slice()).unwrap();
+            assert_eq!(after.backup_tier, on.then_some(200));
+            assert_eq!(
+                AccountRecord {
+                    backup_tier: None,
+                    ..after
+                },
+                before
+            );
+            let unknown = unknown_field();
+            assert!(bytes.windows(unknown.len()).any(|w| w == unknown));
+            let again = change_storage(&server, &key(), 1, &[], &[], &change)
+                .await
+                .unwrap();
+            assert_eq!(again, PinOutcome::Unchanged);
+        }
+    }
+
+    #[tokio::test]
     async fn a_new_name_and_username_keep_everything_else() {
         let server = Server::new(&[pin(&group(2))], &IKM);
         let before = AccountRecord::decode(server.account_bytes().as_slice()).unwrap();
@@ -1178,6 +1224,7 @@ mod tests {
                 link_entropy: [5; 32],
                 link_server_id: [6; 16],
             })),
+            ..Default::default()
         };
         let outcome = change_storage(&server, &key(), 2, &[], &[], &change)
             .await

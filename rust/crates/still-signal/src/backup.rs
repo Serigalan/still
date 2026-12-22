@@ -18,7 +18,7 @@ use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac as _};
-use libsignal_account_keys::BackupKey;
+use libsignal_account_keys::{BackupForwardSecrecyToken, BackupId, BackupKey};
 use libsignal_core::Aci;
 use libsignal_message_backup::BackupReader;
 use libsignal_message_backup::backup::Purpose;
@@ -85,6 +85,62 @@ pub fn derive_backup_secrets_for_id(key: [u8; 32], backup_id: [u8; 16]) -> Backu
     hmac_key.copy_from_slice(&full[..32]);
     aes_key.copy_from_slice(&full[32..64]);
     BackupArchiveSecrets { hmac_key, aes_key }
+}
+
+/// What a backup in Signal's cloud starts with, before the length of its metadata.
+const CLOUD_MAGIC: &[u8; 8] = b"SBACKUP\x01";
+/// More than enough for the metadata: two pairs and an IV are a few hundred bytes.
+const MAX_CLOUD_METADATA: usize = 16 * 1024;
+/// How much of a cloud backup is read to have all of its header.
+pub const CLOUD_HEADER_BYTES: usize = 8 + 5 + MAX_CLOUD_METADATA;
+
+/// The keys of a backup in Signal's cloud: the backup key alone does not open it, it also takes
+/// the token Signal's enclave keeps for the newest archive.
+pub fn derive_cloud_backup_secrets(
+    key: &BackupKey,
+    backup_id: &BackupId,
+    token: &BackupForwardSecrecyToken,
+) -> BackupArchiveSecrets {
+    let derived = MessageBackupKey::derive(key, backup_id, Some(token));
+    BackupArchiveSecrets {
+        hmac_key: Zeroizing::new(derived.hmac_key),
+        aes_key: Zeroizing::new(derived.aes_key),
+    }
+}
+
+/// The clear start of a cloud backup: `metadata` is what the enclave needs to find the token.
+pub fn cloud_backup_header(metadata: &[u8]) -> Vec<u8> {
+    let mut out = CLOUD_MAGIC.to_vec();
+    write_varint(&mut out, metadata.len() as u64).expect("a Vec grows");
+    out.extend_from_slice(metadata);
+    out
+}
+
+/// Splits a cloud backup, or its first [`CLOUD_HEADER_BYTES`], into the metadata and the
+/// encrypted rest. `None` for an archive without such a header.
+pub fn split_cloud_backup(archive: &[u8]) -> Result<Option<(&[u8], &[u8])>> {
+    let Some(rest) = archive.strip_prefix(CLOUD_MAGIC.as_slice()) else {
+        return Ok(None);
+    };
+    let bad = || SignalError::Crypto("cloud backup header malformed");
+    let mut len = 0usize;
+    let mut used = 0usize;
+    loop {
+        let byte = *rest.get(used).ok_or_else(bad)?;
+        len |= usize::from(byte & 0x7f) << (7 * used);
+        used += 1;
+        if byte & 0x80 == 0 {
+            break;
+        }
+        if used == 4 {
+            return Err(bad());
+        }
+    }
+    if len > MAX_CLOUD_METADATA || rest.len() < used + len {
+        return Err(bad());
+    }
+    let (metadata, encrypted) = rest[used..].split_at(len);
+    Ok(Some((metadata, encrypted)))
 }
 
 /// Verifies trailing HMAC-SHA256 and AES-256-CBC decrypts a Signal backup archive, returning a
@@ -399,9 +455,26 @@ pub async fn validate_backup_archive_file(
     let backup_key = BackupKey::<1>(ephemeral_key);
     let backup_id = backup_key.derive_backup_id(&aci);
     let key = MessageBackupKey::derive(&backup_key, &backup_id, None);
+    validate_archive(path, &key, Purpose::DeviceTransfer).await
+}
+
+/// Validates a backup for Signal's cloud, whose rules are stricter: nothing in it may be about to
+/// disappear.
+pub async fn validate_cloud_backup_file(
+    path: &Path,
+    backup_key: &BackupKey,
+    token: &BackupForwardSecrecyToken,
+    aci: Aci,
+) -> Result<()> {
+    let backup_id = backup_key.derive_backup_id(&aci);
+    let key = MessageBackupKey::derive(backup_key, &backup_id, Some(token));
+    validate_archive(path, &key, Purpose::RemoteBackup).await
+}
+
+async fn validate_archive(path: &Path, key: &MessageBackupKey, purpose: Purpose) -> Result<()> {
     let factory = FileReaderFactory { path };
 
-    let reader = BackupReader::new_encrypted_compressed(&key, factory, Purpose::DeviceTransfer)
+    let reader = BackupReader::new_encrypted_compressed(key, factory, purpose)
         .await
         .map_err(|e| {
             SignalError::Transport(format!("backup header/hmac validation failed: {e}"))

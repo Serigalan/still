@@ -57,6 +57,7 @@ libsignal-message-backup = { git = "https://github.com/signalapp/libsignal", tag
 libsignal-net = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 libsignal-net-chat = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
+libsignal-svrb = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 signal-crypto = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 usernames = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }
 zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.3" }

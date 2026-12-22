@@ -146,7 +146,22 @@ impl Directory {
         Ok(())
     }
 
-    /// Writes name or username to the account record and tells the other devices.
+    /// Notes in the account record whether there are cloud backups, for the account's other devices
+    /// and for whoever restores one.
+    pub async fn note_cloud_backup(
+        &self,
+        auth_ws: &ChatConnection,
+        send_queue: &SendQueue,
+        on: bool,
+    ) -> Result<()> {
+        let change = AccountChange {
+            cloud_backup: Some(on),
+            ..Default::default()
+        };
+        self.write_account(auth_ws, send_queue, &change).await
+    }
+
+    /// Writes a change to the account record and tells the other devices.
     async fn write_account(
         &self,
         auth_ws: &ChatConnection,
@@ -168,7 +183,7 @@ impl Directory {
         };
         let outcome = change_storage(&remote, &storage_key, device_id, &[], &[], change).await?;
         if let PinOutcome::Written { previous, version } = outcome {
-            log::info!("Wrote profile to storage service (v{version})");
+            log::info!("Wrote account record to storage service (v{version})");
             if !note_own_write(&self.store, previous, version)? {
                 self.note_storage_changed();
                 self.refresh_pending.store(true, Ordering::Release);

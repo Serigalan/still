@@ -3538,6 +3538,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 name = "still-core"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "bytes",
  "futures",
@@ -3548,10 +3549,12 @@ dependencies = [
  "libsignal-net",
  "libsignal-net-chat",
  "libsignal-protocol",
+ "libsignal-svrb",
  "log",
  "prost",
  "rand 0.9.5",
  "rusqlite",
+ "serde_json",
  "still-signal",
  "still-store",
  "thiserror 2.0.21",
@@ -3577,6 +3580,7 @@ name = "still-signal"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "async-trait",
  "attest",
  "base64 0.22.1",
  "boring",

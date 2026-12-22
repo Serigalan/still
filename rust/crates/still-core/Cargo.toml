@@ -27,4 +27,7 @@ zeroize.workspace = true
 zkgroup.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
+libsignal-svrb.workspace = true
 rusqlite.workspace = true
+serde_json.workspace = true

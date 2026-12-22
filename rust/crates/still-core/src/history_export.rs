@@ -8,20 +8,24 @@
 //! `libsignal-message-backup` validator (`Purpose::DeviceTransfer`) before uploading.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
+use libsignal_account_keys::{BackupForwardSecrecyToken, BackupKey};
 use libsignal_core::ServiceId;
 use libsignal_net::chat::ChatConnection;
 use libsignal_protocol::PublicKey;
 use prost::Message as _;
 use still_signal::SignalError;
 use still_signal::backup::{
-    BackupArchiveWriter, derive_history_backup_secrets, validate_backup_archive_file,
+    BackupArchiveWriter, cloud_backup_header, derive_cloud_backup_secrets,
+    derive_history_backup_secrets, validate_backup_archive_file,
 };
 use still_signal::cdn::{encrypt_attachment, upload_cdn_object};
 use still_signal::cipher::{parse_aci, parse_pni};
+use still_signal::cloud_backup::FREE_TIER;
 use still_signal::env::USER_AGENT;
 use still_signal::proto::backup::{
     AccountData, BackupInfo, Chat, ChatItem, Contact, FilePointer, Frame, Group, MessageAttachment,
@@ -73,6 +77,22 @@ impl Drop for TempArchiveFile {
         let _ = std::fs::remove_file(&self.path);
     }
 }
+
+/// Where an archive goes, which decides its keys and what may be in it.
+pub enum ArchiveTarget<'a> {
+    /// Another device, or a folder: opened with this key alone.
+    Direct { key: [u8; 32] },
+    /// Signal's cloud: opened with the backup key and the enclave's token, which `metadata`
+    /// in front of the archive leads to. Nothing about to disappear may be in it.
+    Cloud {
+        key: &'a BackupKey,
+        token: &'a BackupForwardSecrecyToken,
+        metadata: &'a [u8],
+    },
+}
+
+/// Signal refuses a cloud backup with messages that disappear sooner than this.
+const CLOUD_MIN_REMAINING_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// An attachment's file in a local backup folder, keyed by attachment row ID.
 pub struct LocalFile {
@@ -258,7 +278,7 @@ where
     let (temp_file, stats, self_aci) = export_store_to_temp_file(
         store,
         work_dir,
-        ephemeral_key,
+        &ArchiveTarget::Direct { key: ephemeral_key },
         &HashMap::new(),
         &mut on_progress,
         &is_cancelled,
@@ -293,7 +313,7 @@ struct ExportedChatInfo {
 pub fn export_store_to_temp_file<F, C>(
     store: &StillStore,
     work_dir: &Path,
-    ephemeral_key: [u8; 32],
+    target: &ArchiveTarget<'_>,
     local_files: &HashMap<i64, LocalFile>,
     on_progress: &mut F,
     is_cancelled: &C,
@@ -403,9 +423,25 @@ where
             "history export missing 32-byte media root backup key",
         ))?;
 
-    let secrets = derive_history_backup_secrets(ephemeral_key, self_aci);
     let file = std::fs::File::create(temp.path()).map_err(still_store::StoreError::from)?;
-    let mut writer = BackupArchiveWriter::new(std::io::BufWriter::new(file), &secrets)?;
+    let mut file = std::io::BufWriter::new(file);
+    let (secrets, min_remaining_ms) = match target {
+        ArchiveTarget::Direct { key } => (derive_history_backup_secrets(*key, self_aci), None),
+        ArchiveTarget::Cloud {
+            key,
+            token,
+            metadata,
+        } => {
+            file.write_all(&cloud_backup_header(metadata))
+                .map_err(still_store::StoreError::from)?;
+            let backup_id = key.derive_backup_id(&self_aci);
+            (
+                derive_cloud_backup_secrets(key, &backup_id, token),
+                Some(CLOUD_MIN_REMAINING_MS),
+            )
+        }
+    };
+    let mut writer = BackupArchiveWriter::new(file, &secrets)?;
 
     // 1. BackupInfo header.
     writer.write_backup_info(&BackupInfo {
@@ -440,6 +476,8 @@ where
                 calls_use_less_data_setting: account_data::CallsUseLessDataSetting::Never as i32,
                 unread_badge_type: account_data::account_settings::UnreadBadgeType::UnreadMessages
                     as i32,
+                // Whoever restores from the cloud goes on backing up there.
+                backup_tier: min_remaining_ms.map(|_| FREE_TIER),
                 ..Default::default()
             }),
             ..Default::default()
@@ -793,6 +831,7 @@ where
                 .map(Vec::as_slice)
                 .unwrap_or(&[]),
             local_files,
+            min_remaining_ms,
         ) else {
             continue;
         };
@@ -826,6 +865,7 @@ fn build_chat_item_frame(
     attachments: &[AttachmentRow],
     reactions: &[(i64, String)],
     local_files: &HashMap<i64, LocalFile>,
+    min_remaining_ms: Option<u64>,
 ) -> Option<(Frame, usize)> {
     if msg.kind != MESSAGE_KIND_NORMAL {
         return None;
@@ -899,6 +939,15 @@ fn build_chat_item_frame(
         {
             // Already expired before backup creation; validator rejects with ExpirationTooSoon.
             return None;
+        }
+        // A cloud backup is there to be read later, when these should long be gone.
+        if let Some(least) = min_remaining_ms {
+            let remaining = started.map_or(dur_ms, |start| {
+                start.saturating_add(dur_ms).saturating_sub(backup_time_ms)
+            });
+            if dur_ms < least || remaining < least {
+                return None;
+            }
         }
         (Some(dur_ms), started)
     } else {

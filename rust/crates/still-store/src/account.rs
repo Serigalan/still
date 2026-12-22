@@ -55,6 +55,20 @@ pub mod keys {
     pub const SETTING_TYPING: &str = "setting.typing";
     /// "true" when messages and calls from people not accepted are dropped unseen.
     pub const SETTING_BLOCK_UNKNOWN: &str = "setting.block_unknown";
+    /// The ID of the cloud backup the values below belong to; another recovery key has another.
+    pub const CLOUD_BACKUP_ID: &str = "cloud_backup.id";
+    /// "true" once Signal knows the key that signs this device's requests.
+    pub const CLOUD_BACKUP_READY: &str = "cloud_backup.ready";
+    pub const CLOUD_BACKUP_CREDENTIALS: &str = "cloud_backup.credentials";
+    /// What the next backup needs of the last one, so that the enclave's token fits both.
+    pub const CLOUD_BACKUP_SECRET: &str = "cloud_backup.secret";
+    /// When the last cloud backup was written, and its size.
+    pub const CLOUD_BACKUP_AT: &str = "cloud_backup.at";
+    pub const CLOUD_BACKUP_BYTES: &str = "cloud_backup.bytes";
+    /// When Signal last heard that the backup is still wanted.
+    pub const CLOUD_BACKUP_SEEN: &str = "cloud_backup.seen";
+    /// "true" once the account record says that there are cloud backups.
+    pub const CLOUD_BACKUP_ANNOUNCED: &str = "cloud_backup.announced";
     pub const PENDING_IDENTITY_PREFIX: &str = "identity.pending.";
 }
 

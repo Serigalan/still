@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use boring::ssl::{SslConnector, SslMethod, SslVersion};
 use bytes::Bytes;
 use http::uri::PathAndQuery;
@@ -33,9 +34,9 @@ use libsignal_net::connect_state::{
     SUGGESTED_CONNECT_CONFIG, SUGGESTED_TLS_PRECONNECT_LIFETIME,
 };
 use libsignal_net::enclave::AnyEnclaveEndpoint as _;
-use libsignal_net::enclave::{EnclaveEndpoint, IntoAttestedConnection as _, SvrSgx};
+use libsignal_net::enclave::{EnclaveEndpoint, IntoAttestedConnection as _, PpssSetup, SvrSgx};
 use libsignal_net::env::constants::{CHAT_PROVISIONING_PATH, CHAT_WEBSOCKET_PATH};
-use libsignal_net::env::{Env, StaticIpOrder, UserAgent};
+use libsignal_net::env::{Env, EnvEnclave, StaticIpOrder, SvrBEnv, UserAgent};
 use libsignal_net::infra::dns::DnsResolver;
 use libsignal_net::infra::host::Host;
 use libsignal_net::infra::route::{
@@ -47,6 +48,7 @@ use libsignal_net::infra::{
 };
 use libsignal_net::svr::SvrConnection;
 use libsignal_net::svr2;
+use libsignal_net::svrb::traits::SvrBConnect;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use zeroize::Zeroizing;
@@ -372,6 +374,22 @@ impl SignalTransport {
         Ok(svr_conn.into_labeled_connection().0)
     }
 
+    /// The enclaves that keep the tokens of cloud backups: the current ones, then older ones.
+    pub(crate) fn svrb_enclaves<'a>(
+        &'a self,
+        auth: &'a SvrAuth,
+    ) -> (Vec<SvrBEnclave<'a>>, Vec<SvrBEnclave<'a>>) {
+        let enclave = |endpoint: &'a EnvEnclave<'a>| SvrBEnclave {
+            transport: self,
+            endpoint,
+            auth,
+        };
+        (
+            self.env.svr_b.current().map(enclave).collect(),
+            self.env.svr_b.previous().map(enclave).collect(),
+        )
+    }
+
     /// Asks Signal's contact discovery enclave which account, if any, has the phone number
     /// [`e164`]. Only the number is sent, inside an attested connection. Returns the account's
     /// ACI and PNI as far as they are known.
@@ -585,6 +603,57 @@ impl SignalTransport {
         })
         .await
         .map_err(|_| SignalError::Transport("https request timed out".into()))?
+    }
+}
+
+/// One enclave of Signal's Secure Value Recovery for backups (SVR-B), connected to as needed.
+pub(crate) struct SvrBEnclave<'a> {
+    transport: &'a SignalTransport,
+    endpoint: &'a EnvEnclave<'a>,
+    auth: &'a SvrAuth,
+}
+
+#[async_trait]
+impl SvrBConnect for SvrBEnclave<'_> {
+    type Env = SvrBEnv<'static>;
+
+    async fn connect(&self) -> <Self::Env as PpssSetup>::ConnectionResults {
+        let connect = &self.endpoint.domain_config().connect;
+        let rx = self.transport.network_change_tx.subscribe();
+        let resources = ConnectionResources {
+            connect_state: &self.transport.connect,
+            dns_resolver: &self.transport.dns_resolver,
+            network_change_event: &rx,
+            confirmation_header_name: connect
+                .confirmation_header_name
+                .map(HeaderName::from_static),
+        };
+        let ua = self.transport.user_agent.as_header();
+        let route_provider = DirectOrProxyProvider {
+            inner: self
+                .endpoint
+                .enclave_websocket_provider_with_options(
+                    EnableDomainFronting::No,
+                    EnforceMinimumTls::Yes,
+                    ExpireEd25519Root::No,
+                    ExpireRsaRoot::No,
+                    OverrideNagleAlgorithm::OverrideToOff,
+                )
+                .map_routes(move |mut route| {
+                    route.fragment.headers.extend([ua.clone()]);
+                    route
+                }),
+            mode: DirectOrProxyMode::DirectOnly,
+        };
+        SvrConnection::connect_any(
+            resources,
+            connect.service,
+            route_provider,
+            *self.endpoint.ws_config(),
+            |attestation| self.endpoint.new_handshake(attestation),
+            self.auth,
+        )
+        .await
     }
 }
 

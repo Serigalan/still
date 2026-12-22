@@ -166,7 +166,7 @@ impl CdnRemoteId {
     }
 }
 
-fn encode_path_segment(s: &str) -> String {
+pub(crate) fn encode_path_segment(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -221,13 +221,44 @@ pub async fn upload_cdn_object(
     auth_ws: &ChatConnection,
     ciphertext: Bytes,
 ) -> Result<UploadedCdnObject> {
+    let form = get_attachment_upload_form(auth_ws, ciphertext.len() as u64).await?;
+    upload_to_form(
+        transport,
+        form.cdn,
+        &form.headers,
+        &form.signed_upload_url,
+        ciphertext,
+        Duration::from_secs(120),
+    )
+    .await?;
+
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    Ok(UploadedCdnObject {
+        cdn_number: form.cdn,
+        cdn_key: form.key,
+        upload_timestamp_ms: now_ms,
+    })
+}
+
+/// Uploads `ciphertext` as an upload form of Signal's says: where to, and with which headers.
+pub(crate) async fn upload_to_form(
+    transport: &SignalTransport,
+    cdn: u32,
+    headers: &[(String, String)],
+    location: &str,
+    ciphertext: Bytes,
+    timeout: Duration,
+) -> Result<()> {
     let total_len = ciphertext.len() as u64;
-    let form = get_attachment_upload_form(auth_ws, total_len).await?;
-    let host = cdn_host(form.cdn).ok_or(SignalError::Config("unsupported upload CDN number"))?;
-    let upload_path = path_from_location(&form.signed_upload_url);
+    let host = cdn_host(cdn).ok_or(SignalError::Config("unsupported upload CDN number"))?;
+    let upload_path = path_from_location(location);
 
     let mut form_headers = HeaderMap::new();
-    for (k, v) in &form.headers {
+    for (k, v) in headers {
         if k.eq_ignore_ascii_case("host") {
             continue;
         }
@@ -236,7 +267,7 @@ pub async fn upload_cdn_object(
         }
     }
 
-    match form.cdn {
+    match cdn {
         3 => {
             // CDN3 (Tus protocol): POST signedUploadLocation with body directly (single-shot creation-with-upload).
             let mut headers = form_headers;
@@ -263,7 +294,7 @@ pub async fn upload_cdn_object(
                     &upload_path,
                     headers,
                     Some(ciphertext),
-                    Duration::from_secs(120),
+                    timeout,
                 )
                 .await?;
             if reply.status == http::StatusCode::TOO_MANY_REQUESTS {
@@ -324,7 +355,7 @@ pub async fn upload_cdn_object(
                     &put_path,
                     put_headers,
                     Some(ciphertext),
-                    Duration::from_secs(120),
+                    timeout,
                 )
                 .await?;
             if reply.status == http::StatusCode::TOO_MANY_REQUESTS {
@@ -336,20 +367,10 @@ pub async fn upload_cdn_object(
         }
         _ => return Err(SignalError::Config("unsupported upload CDN number")),
     }
-
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-
-    Ok(UploadedCdnObject {
-        cdn_number: form.cdn,
-        cdn_key: form.key,
-        upload_timestamp_ms: now_ms,
-    })
+    Ok(())
 }
 
-fn retry_after_from_headers(headers: &HeaderMap) -> Duration {
+pub(crate) fn retry_after_from_headers(headers: &HeaderMap) -> Duration {
     let secs = headers
         .get(http::header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())

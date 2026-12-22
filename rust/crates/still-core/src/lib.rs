@@ -5,6 +5,7 @@
 
 pub mod attachments;
 pub mod calls;
+pub mod cloud_backup;
 pub mod directory;
 pub mod engine;
 pub mod formatting;

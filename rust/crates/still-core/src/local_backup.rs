@@ -17,7 +17,7 @@ use still_store::chats::ChatDao;
 
 use crate::attachments::AttachmentManager;
 use crate::history::{PendingMedia, import_archive_reader};
-use crate::history_export::{LocalFile, export_store_to_temp_file};
+use crate::history_export::{ArchiveTarget, LocalFile, export_store_to_temp_file};
 use crate::labels::Labels;
 use crate::{CoreError, Result};
 
@@ -120,7 +120,7 @@ pub async fn write_backup(
     let (temp, stats, _) = export_store_to_temp_file(
         store,
         staging,
-        key.bytes(),
+        &ArchiveTarget::Direct { key: key.bytes() },
         &local_files,
         &mut |_| {},
         &is_cancelled,

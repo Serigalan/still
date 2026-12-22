@@ -390,6 +390,42 @@ pub struct FfiBackupRead {
     pub media: Vec<String>,
 }
 
+/// Whether this device can keep a backup in Signal's cloud, and the last one: when it was written
+/// in milliseconds (0 for never) and its size.
+#[data]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiCloudState {
+    pub available: bool,
+    pub at: i64,
+    pub bytes: i64,
+}
+
+/// How something with the cloud backup went. `outcome`: 0 done, 1 not the main device, 2 no
+/// recovery key, 3 no connection, 4 Signal asks to wait, 5 too large, 6 there is no backup,
+/// 7 it cannot be read, 8 failed.
+#[data]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiCloudResult {
+    pub outcome: i32,
+    pub messages: u32,
+}
+
+fn map_cloud_result(r: Result<usize, still_core::cloud_backup::CloudProblem>) -> FfiCloudResult {
+    use still_core::cloud_backup::CloudProblem;
+    let (outcome, messages) = match r {
+        Ok(messages) => (0, messages as u32),
+        Err(CloudProblem::NotMain) => (1, 0),
+        Err(CloudProblem::NoKey) => (2, 0),
+        Err(CloudProblem::Offline(_)) => (3, 0),
+        Err(CloudProblem::Wait(_)) => (4, 0),
+        Err(CloudProblem::TooLarge) => (5, 0),
+        Err(CloudProblem::NoBackup) => (6, 0),
+        Err(CloudProblem::Unreadable) => (7, 0),
+        Err(CloudProblem::Failed(_)) => (8, 0),
+    };
+    FfiCloudResult { outcome, messages }
+}
+
 fn map_profile_result(r: still_core::engine::ProfileResult) -> FfiProfileResult {
     use still_core::engine::ProfileResult;
     let (outcome, username) = match r {
@@ -1466,6 +1502,35 @@ impl StillCore {
 
     pub fn finish_backup_restore(&self) {
         self.inner.finish_backup_restore()
+    }
+
+    pub fn cloud_backup_state(&self) -> FfiCloudState {
+        let state = self.inner.cloud_backup_state();
+        FfiCloudState {
+            available: state.available,
+            at: state.at,
+            bytes: state.bytes,
+        }
+    }
+
+    /// Writes a backup to Signal's cloud, by way of a file in `work_dir`. Waits for the server.
+    pub fn write_cloud_backup(&self, work_dir: String) -> FfiCloudResult {
+        map_cloud_result(self.inner.write_cloud_backup(&work_dir).map(|w| w.messages))
+    }
+
+    /// Reads the backup in Signal's cloud back in. Waits for the server.
+    pub fn read_cloud_backup(&self) -> FfiCloudResult {
+        map_cloud_result(self.inner.read_cloud_backup())
+    }
+
+    /// Reminds Signal of the backup if that is due, so that it is kept. Waits for the server.
+    pub fn refresh_cloud_backup(&self) -> FfiCloudResult {
+        map_cloud_result(self.inner.refresh_cloud_backup().map(|()| 0))
+    }
+
+    /// Removes the backup from Signal's cloud. Waits for the server.
+    pub fn delete_cloud_backup(&self) -> FfiCloudResult {
+        map_cloud_result(self.inner.delete_cloud_backup().map(|()| 0))
     }
 
     /// The account's profile as Signal has it. Waits for the server; none without connection.

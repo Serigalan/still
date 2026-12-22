@@ -5,6 +5,7 @@ pub mod backup;
 pub mod calling;
 pub mod cdn;
 pub mod cipher;
+pub mod cloud_backup;
 pub mod directory;
 pub mod env;
 pub mod groups;
