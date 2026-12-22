@@ -6,9 +6,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.serigalan.kompakt.kit.ChoiceRow
 import com.serigalan.kompakt.kit.MenuRow
-import com.serigalan.kompakt.kit.PagedList
+import com.serigalan.kompakt.kit.SectionHeading
 import com.serigalan.kompakt.kit.SwitchRow
-import com.serigalan.kompakt.kit.rememberPagedState
 
 /** What announces itself, each with a switch and settings of its own. */
 enum class NotifyKind(val label: Int, val call: Boolean) {
@@ -16,8 +15,8 @@ enum class NotifyKind(val label: Int, val call: Boolean) {
     Calls(R.string.private_calls, true), GroupCalls(R.string.group_calls, true),
 }
 
-/** The notification settings pages: [Main] has the switches, [Kind] the settings of one kind, the others one of them. */
-enum class NotifyPage { Main, Kind, Sound, Strength, Pattern, Content }
+/** The notification settings pages: [Main] lists the kinds, [Kind] has the switch and settings of one, the others one of these. */
+enum class NotifyPage { Main, Kind, Sound, Vibration, Content }
 
 /** The sound chosen: the phone's own without a [uri], or none at all. */
 data class SoundUi(val title: String = "", val uri: String? = null, val silent: Boolean = false)
@@ -62,11 +61,25 @@ private fun contentLabel(kind: NotifyKind, content: ContentUi) = when (content) 
     ContentUi.Nothing -> if (kind.call) R.string.no_caller_name else R.string.no_name_or_message
 }
 
+/** All of [its] settings on one line, short enough for the overview. */
+@Composable
+private fun summary(its: NotifyUi): String = if (!its.on) stringResource(R.string.off) else listOfNotNull(
+    if (!its.sound.silent && its.sound.uri == null) stringResource(R.string.sound_default) else soundLabel(its.sound),
+    if (its.strength == StrengthUi.Off) null else stringResource(its.strength.label),
+    stringResource(
+        when (its.content) {
+            ContentUi.NameAndMessage -> R.string.name_and_text
+            ContentUi.NameOnly -> R.string.caller_name
+            ContentUi.Nothing -> R.string.no_caller_name
+        },
+    ),
+).joinToString(" · ")
+
 private fun soundTitle(kind: NotifyKind) = if (kind.call) R.string.call_ringtone else R.string.sound
 
 /**
- * The notifications: messages and calls, from one person and in groups, each turned on by itself.
- * What is on has its sound, vibration and content below, on pages of their own.
+ * The notifications: messages and calls, from one person and in groups. The overview says how each
+ * is set; its page has the switch, and below it, while it is on, sound, vibration and content.
  */
 @Composable
 fun NotificationScreen(
@@ -80,8 +93,7 @@ fun NotificationScreen(
         NotifyPage.Main -> R.string.notifications
         NotifyPage.Kind -> kind.label
         NotifyPage.Sound -> soundTitle(kind)
-        NotifyPage.Strength -> R.string.vibration_strength
-        NotifyPage.Pattern -> R.string.vibration_pattern
+        NotifyPage.Vibration -> R.string.vibration
         NotifyPage.Content -> R.string.notification_content
     }
     val label = when (page) {
@@ -90,50 +102,50 @@ fun NotificationScreen(
         else -> kind.label
     }
     Screen(stringResource(title), onBack, label = label?.let { stringResource(it) }) {
-        if (page == NotifyPage.Main) {
-            val rows = buildList {
-                NotifyKind.entries.forEach { k ->
-                    val its = state[k] ?: NotifyUi()
-                    add(Entry(k) { SwitchRow(stringResource(k.label), its.on, { actions.turn(k, it) }) })
-                    if (its.on) add(
-                        Entry("$k settings") {
-                            val vibration = if (its.strength != StrengthUi.Off) " · ${stringResource(R.string.vibration)}" else ""
-                            MenuRow(stringResource(R.string.sound_vibration_content), { onOpen(NotifyPage.Kind, k) }, soundLabel(its.sound) + vibration)
-                        },
-                    )
-                }
-            }
-            // With all four on, the eight rows fill the page.
-            EntryList(rows, modifier = Modifier.weight(1f), rowHeight = 57.dp)
-            return@Screen
-        }
-        PagedList(rememberPagedState(page), inset = false) {
+        val rows = buildList {
+            fun row(key: Any, content: @Composable () -> Unit) = add(Entry(key, row = content))
+            fun heading(label: Int) = add(Entry(label, heading = true) { SectionHeading(stringResource(label)) })
             when (page) {
-                NotifyPage.Main -> Unit
+                NotifyPage.Main -> NotifyKind.entries.forEach { k ->
+                    row(k) { MenuRow(stringResource(k.label), { onOpen(NotifyPage.Kind, k) }, summary(state[k] ?: NotifyUi())) }
+                }
                 NotifyPage.Kind -> {
-                    MenuRow(stringResource(soundTitle(kind)), { onOpen(NotifyPage.Sound, kind) }, soundLabel(current.sound))
-                    MenuRow(stringResource(R.string.vibration_strength), { onOpen(NotifyPage.Strength, kind) }, stringResource(current.strength.label))
-                    if (current.strength != StrengthUi.Off) {
-                        MenuRow(stringResource(R.string.vibration_pattern), { onOpen(NotifyPage.Pattern, kind) }, stringResource(current.pattern.label))
+                    row("switch") { SwitchRow(stringResource(R.string.notify), current.on, { actions.turn(kind, it) }) }
+                    if (current.on) {
+                        row("sound") { MenuRow(stringResource(soundTitle(kind)), { onOpen(NotifyPage.Sound, kind) }, soundLabel(current.sound)) }
+                        row("vibration") {
+                            val strength = stringResource(current.strength.label)
+                            MenuRow(
+                                stringResource(R.string.vibration), { onOpen(NotifyPage.Vibration, kind) },
+                                if (current.strength == StrengthUi.Off) strength else "$strength · ${stringResource(current.pattern.label)}",
+                            )
+                        }
+                        row("content") {
+                            MenuRow(stringResource(R.string.notification_content), { onOpen(NotifyPage.Content, kind) }, stringResource(contentLabel(kind, current.content)))
+                        }
                     }
-                    MenuRow(stringResource(R.string.notification_content), { onOpen(NotifyPage.Content, kind) }, stringResource(contentLabel(kind, current.content)))
                 }
                 NotifyPage.Sound -> {
                     val chosen = current.sound
-                    ChoiceRow(stringResource(R.string.system_default), !chosen.silent && chosen.uri == null, { actions.sound(kind, SoundUi()) })
-                    ChoiceRow(stringResource(R.string.silent), chosen.silent, { actions.sound(kind, SoundUi(silent = true)) })
-                    sounds.forEach { s -> ChoiceRow(s.title, !chosen.silent && chosen.uri == s.uri, { actions.sound(kind, SoundUi(s.title, s.uri)) }) }
+                    row("default") { ChoiceRow(stringResource(R.string.system_default), !chosen.silent && chosen.uri == null, { actions.sound(kind, SoundUi()) }) }
+                    row("silent") { ChoiceRow(stringResource(R.string.silent), chosen.silent, { actions.sound(kind, SoundUi(silent = true)) }) }
+                    sounds.forEach { s -> row(s.uri) { ChoiceRow(s.title, !chosen.silent && chosen.uri == s.uri, { actions.sound(kind, SoundUi(s.title, s.uri)) }) } }
                 }
-                NotifyPage.Strength -> StrengthUi.entries.forEach { s ->
-                    ChoiceRow(stringResource(s.label), current.strength == s, { actions.strength(kind, s) })
-                }
-                NotifyPage.Pattern -> PatternUi.entries.forEach { p ->
-                    ChoiceRow(stringResource(p.label), current.pattern == p, { actions.pattern(kind, p) })
+                NotifyPage.Vibration -> {
+                    heading(R.string.vibration_strength)
+                    StrengthUi.entries.forEach { s -> row(s) { ChoiceRow(stringResource(s.label), current.strength == s, { actions.strength(kind, s) }) } }
+                    // How it vibrates only matters while it does.
+                    if (current.strength != StrengthUi.Off) {
+                        heading(R.string.vibration_pattern)
+                        PatternUi.entries.forEach { p -> row(p) { ChoiceRow(stringResource(p.label), current.pattern == p, { actions.pattern(kind, p) }) } }
+                    }
                 }
                 NotifyPage.Content -> ContentUi.entries.filter { !kind.call || it != ContentUi.NameAndMessage }.forEach { c ->
-                    ChoiceRow(stringResource(contentLabel(kind, c)), current.content == c, { actions.content(kind, c) })
+                    row(c) { ChoiceRow(stringResource(contentLabel(kind, c)), current.content == c, { actions.content(kind, c) }) }
                 }
             }
         }
+        // Strength and pattern fit on one page together.
+        EntryList(rows, modifier = Modifier.weight(1f), rowHeight = if (page == NotifyPage.Vibration) 46.dp else 64.dp)
     }
 }
