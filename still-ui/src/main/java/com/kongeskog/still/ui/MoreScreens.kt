@@ -350,7 +350,7 @@ fun LinkConfirmScreen(
     }
 }
 
-enum class SettingsPage { Main, Account, Devices, Privacy, Notifications, Ringtone, Chats, PageKeys, PageKeysHelp, Advanced, About }
+enum class SettingsPage { Main, Account, Devices, Privacy, Notifications, Ringtone, Chats, PageKeys, PageKeysHelp, Unread, Advanced, About }
 
 /** One other device on the account, as the Linked devices screen shows it. */
 data class DeviceRow(val id: Int, val name: String, val lastSeen: String)
@@ -380,6 +380,8 @@ data class SettingsUi(
     val systemRingtones: List<RingtoneOption> = emptyList(),
     val enterSends: Boolean, val largeText: Boolean,
     val volumeKeys: VolumeKeys = VolumeKeys.DOWN_FORWARD,
+    /** How the unread conversations are opened: by a button over the list, by scrolling up from its first page. */
+    val unreadButton: Boolean = false, val unreadByScrolling: Boolean = true,
     /** Apps that take key presses before any app does, which can keep the volume keys from Still. */
     val keyCatchers: List<String> = emptyList(),
     val groupNotifications: Boolean = true,
@@ -401,6 +403,8 @@ interface SettingsActions {
     fun enterSends(on: Boolean)
     fun largeText(on: Boolean)
     fun volumeKeys(keys: VolumeKeys)
+    fun unreadButton(on: Boolean)
+    fun unreadByScrolling(on: Boolean)
     fun groupNotifications(on: Boolean)
     fun callNotifications(on: Boolean)
     fun blockUnknown(on: Boolean)
@@ -432,6 +436,7 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
         SettingsPage.Ringtone -> stringResource(R.string.call_ringtone)
         SettingsPage.Chats -> stringResource(R.string.chats)
         SettingsPage.PageKeys, SettingsPage.PageKeysHelp -> stringResource(R.string.volume_keys)
+        SettingsPage.Unread -> stringResource(R.string.unread_messages)
         SettingsPage.Advanced -> stringResource(R.string.advanced)
         SettingsPage.About -> stringResource(R.string.about)
     }
@@ -516,6 +521,11 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
                     SwitchRow(stringResource(R.string.large_text), state.largeText, actions::largeText)
                     SwitchRow(stringResource(R.string.enter_key_sends), state.enterSends, actions::enterSends)
                     MenuRow(stringResource(R.string.volume_keys), { onOpen(SettingsPage.PageKeys) }, stringResource(volumeKeysLabel(state.volumeKeys)))
+                    MenuRow(stringResource(R.string.unread_messages), { onOpen(SettingsPage.Unread) }, stringResource(unreadLabel(state)))
+                }
+                SettingsPage.Unread -> {
+                    SwitchRow(stringResource(R.string.unread_button), state.unreadButton, actions::unreadButton)
+                    SwitchRow(stringResource(R.string.unread_by_scrolling), state.unreadByScrolling, actions::unreadByScrolling)
                 }
                 SettingsPage.PageKeys -> {
                     listOf(VolumeKeys.OFF, VolumeKeys.DOWN_FORWARD, VolumeKeys.UP_FORWARD).forEach { keys ->
@@ -548,6 +558,13 @@ fun SettingsScreen(page: SettingsPage, state: SettingsUi, actions: SettingsActio
             }
         }
     }
+}
+
+private fun unreadLabel(state: SettingsUi) = when {
+    state.unreadButton && state.unreadByScrolling -> R.string.unread_both
+    state.unreadButton -> R.string.unread_only_button
+    state.unreadByScrolling -> R.string.unread_only_scrolling
+    else -> R.string.off
 }
 
 private fun volumeKeysLabel(keys: VolumeKeys) = when (keys) {

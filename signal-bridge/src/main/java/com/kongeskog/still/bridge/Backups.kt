@@ -3,6 +3,7 @@ package com.kongeskog.still.bridge
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -15,19 +16,25 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** How often a backup is written on its own. */
+/** How often a backup is written on its own; with [Off] only by hand. */
 enum class BackupEvery(val millis: Long) { Off(0), Daily(DAY), Weekly(7 * DAY) }
 
-private const val DAY = 24 * 60 * 60 * 1000L
+private const val HOUR = 60 * 60 * 1000L
+private const val DAY = 24 * HOUR
 
 /** Why the last backup did not work. */
 enum class BackupProblem { NoFolder, NoKey, Failed }
 
 data class BackupConfig(
+    /** Turned on, which takes a folder. */
+    val on: Boolean,
     val folder: Uri?,
     val folderName: String?,
     val every: BackupEvery,
@@ -35,6 +42,41 @@ data class BackupConfig(
     /** When the last backup was written, in milliseconds; 0 for never. */
     val lastAt: Long,
     val lastProblem: BackupProblem?,
+    /** From when on the next one is written on its own; null if none is. */
+    val nextAt: Long?,
+)
+
+/**
+ * From when on the next scheduled backup is written: at night, once [every] has nearly passed since
+ * the last one at [lastAt], or six hours late at the latest. After a failure at [failedAt] it is
+ * tried again six hours later.
+ */
+internal fun nextBackup(every: BackupEvery, lastAt: Long, failedAt: Long?, zone: ZoneId = ZoneId.systemDefault()): Long? {
+    if (every == BackupEvery.Off) return null
+    val from = Instant.ofEpochMilli(lastAt + every.millis - HOUR).atZone(zone)
+    val night = when {
+        from.hour in NIGHT -> from
+        from.hour < NIGHT.first -> from.truncatedTo(ChronoUnit.DAYS).withHour(NIGHT.first)
+        else -> from.truncatedTo(ChronoUnit.DAYS).plusDays(1).withHour(NIGHT.first)
+    }
+    val at = minOf(night.toInstant().toEpochMilli(), lastAt + every.millis + 6 * HOUR)
+    return if (failedAt == null) at else maxOf(at, failedAt + 6 * HOUR)
+}
+
+private val NIGHT = 2..5
+
+/** Why something with the backup in Signal's cloud did not work. */
+enum class CloudProblem { Offline, Wait, TooLarge, NoBackup, Unreadable, Failed }
+
+data class CloudConfig(
+    val on: Boolean,
+    val every: BackupEvery,
+    /** When the last backup was written, in milliseconds, and its size; 0 for never. */
+    val lastAt: Long,
+    val bytes: Long,
+    val lastProblem: CloudProblem?,
+    /** From when on the next one is written on its own; null if none is. */
+    val nextAt: Long?,
 )
 
 /** How a restore goes, step by step. */
@@ -60,11 +102,16 @@ object Backups {
     private const val PREFS = "backups"
     private const val FOLDER = "folder"
     private const val EVERY = "every"
+    private const val ON = "on"
     private const val KEEP = "keep"
     private const val LAST_AT = "last_at"
     private const val LAST_TRY = "last_try"
     private const val LAST_PROBLEM = "last_problem"
     private const val RESTORE_AFTER_LINK = "restore_after_link"
+    private const val CLOUD_ON = "cloud_on"
+    private const val CLOUD_EVERY = "cloud_every"
+    private const val CLOUD_LAST_TRY = "cloud_last_try"
+    private const val CLOUD_LAST_PROBLEM = "cloud_last_problem"
 
     private const val MAIN_DIR = "SignalBackups"
     private const val FILES_DIR = "files"
@@ -72,12 +119,14 @@ object Backups {
     private const val TMP = "-tmp"
     private const val NO_MEDIA = ".nomedia"
 
-    /** Retry a failed scheduled backup after this long. */
-    private const val RETRY = 6 * 60 * 60 * 1000L
+    /** On mobile data a scheduled cloud backup waits for Wi-Fi, but not longer than this. */
+    private const val WAIT_FOR_WIFI = 7 * DAY
 
     private val lock = Mutex()
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running
+    private val _cloudRunning = MutableStateFlow(false)
+    val cloudRunning: StateFlow<Boolean> = _cloudRunning
     private val _changed = MutableStateFlow(0)
     /** Bumps whenever the configuration or the last result changes. */
     val changed: StateFlow<Int> = _changed
@@ -87,13 +136,20 @@ object Backups {
     fun config(context: Context): BackupConfig {
         val p = prefs(context)
         val folder = p.getString(FOLDER, null)?.let(Uri::parse)
+        val every = p.getString(EVERY, null)?.let { runCatching { BackupEvery.valueOf(it) }.getOrNull() } ?: BackupEvery.Off
+        val lastAt = p.getLong(LAST_AT, 0)
+        val problem = p.getString(LAST_PROBLEM, null)?.let { runCatching { BackupProblem.valueOf(it) }.getOrNull() }
+        // Whoever had chosen a folder before there was a switch has backups, if only by hand.
+        val on = folder != null && p.getBoolean(ON, true)
         return BackupConfig(
+            on = on,
             folder = folder,
             folderName = folder?.let { folderLabel(it) },
-            every = p.getString(EVERY, null)?.let { runCatching { BackupEvery.valueOf(it) }.getOrNull() } ?: BackupEvery.Off,
+            every = every,
             keep = p.getInt(KEEP, 2),
-            lastAt = p.getLong(LAST_AT, 0),
-            lastProblem = p.getString(LAST_PROBLEM, null)?.let { runCatching { BackupProblem.valueOf(it) }.getOrNull() },
+            lastAt = lastAt,
+            lastProblem = problem,
+            nextAt = if (!on) null else nextBackup(every, lastAt, problem?.let { p.getLong(LAST_TRY, 0) }),
         )
     }
 
@@ -120,22 +176,105 @@ object Backups {
         _changed.value++
     }
 
+    /** Turns the backups on, weekly unless another rhythm was chosen before, or off. What is in the folder stays. */
+    fun setOn(context: Context, on: Boolean) {
+        val every = prefs(context).getString(EVERY, null) ?: (if (on) BackupEvery.Weekly else BackupEvery.Off).name
+        prefs(context).edit().putBoolean(ON, on).putString(EVERY, every).apply()
+        _changed.value++
+    }
+
     fun setKeep(context: Context, keep: Int) {
         prefs(context).edit().putInt(KEEP, keep.coerceIn(1, 30)).apply()
         _changed.value++
     }
 
     /** True when a scheduled backup should be written now. */
-    fun due(context: Context, now: Long = System.currentTimeMillis()): Boolean {
-        val c = config(context)
-        if (c.every == BackupEvery.Off || c.folder == null) return false
-        val lastTry = prefs(context).getLong(LAST_TRY, 0)
-        if (c.lastProblem != null && now - lastTry < RETRY) return false
-        val elapsed = now - c.lastAt
-        if (elapsed < c.every.millis - 60 * 60 * 1000L) return false
-        // At night if it can wait; at once if it is well overdue or there is none yet.
-        val hour = java.util.Calendar.getInstance().apply { timeInMillis = now }.get(java.util.Calendar.HOUR_OF_DAY)
-        return hour in 2..5 || elapsed >= c.every.millis + 6 * 60 * 60 * 1000L
+    fun due(context: Context, now: Long = System.currentTimeMillis()): Boolean = config(context).nextAt?.let { now >= it } ?: false
+
+    /** The backup in Signal's cloud; null unless this is the account's main device and has its recovery key. */
+    suspend fun cloud(context: Context, client: SignalClient): CloudConfig? {
+        val state = client.cloudBackupState()?.takeIf { it.available } ?: return null
+        val p = prefs(context)
+        val on = p.getBoolean(CLOUD_ON, false)
+        val every = p.getString(CLOUD_EVERY, null)?.let { runCatching { BackupEvery.valueOf(it) }.getOrNull() } ?: BackupEvery.Daily
+        val problem = p.getString(CLOUD_LAST_PROBLEM, null)?.let { runCatching { CloudProblem.valueOf(it) }.getOrNull() }
+        return CloudConfig(
+            on = on,
+            every = every,
+            lastAt = state.at,
+            bytes = state.bytes,
+            lastProblem = problem,
+            nextAt = if (!on) null else nextBackup(every, state.at, problem?.let { p.getLong(CLOUD_LAST_TRY, 0) }),
+        )
+    }
+
+    /** Turns the cloud backup on. It is turned off by [deleteCloud]. */
+    fun setCloudOn(context: Context) {
+        prefs(context).edit().putBoolean(CLOUD_ON, true).apply()
+        _changed.value++
+    }
+
+    fun setCloudEvery(context: Context, every: BackupEvery) {
+        prefs(context).edit().putString(CLOUD_EVERY, every.name).apply()
+        _changed.value++
+    }
+
+    /** Writes the scheduled backup to Signal's cloud if it is time to, or else sees to it that Signal keeps the last one. */
+    suspend fun keepCloud(context: Context, client: SignalClient, now: Long = System.currentTimeMillis()) {
+        val c = cloud(context, client)?.takeIf { it.on } ?: return
+        if (c.nextAt != null && now >= c.nextAt) {
+            val metered = context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+            if (!metered || now - c.lastAt >= c.every.millis + WAIT_FOR_WIFI) backUpToCloud(context, client)
+        } else {
+            lock.withLock { client.refreshCloudBackup() }
+        }
+    }
+
+    /** Writes a backup to Signal's cloud now, in place of the one there. Null when it worked. */
+    suspend fun backUpToCloud(context: Context, client: SignalClient): CloudProblem? = lock.withLock {
+        _cloudRunning.value = true
+        val staging = File(context.noBackupFilesDir, "cloud_staging")
+        val problem = try {
+            problemOf(client.writeCloudBackup(staging.path)?.outcome)
+        } finally {
+            withContext(Dispatchers.IO) { staging.deleteRecursively() }
+            _cloudRunning.value = false
+        }
+        prefs(context).edit().apply {
+            putLong(CLOUD_LAST_TRY, System.currentTimeMillis())
+            if (problem == null) remove(CLOUD_LAST_PROBLEM) else putString(CLOUD_LAST_PROBLEM, problem.name)
+        }.apply()
+        _changed.value++
+        problem
+    }
+
+    /** Turns the cloud backup off and removes it from Signal. Null when it worked; otherwise it stays on. */
+    suspend fun deleteCloud(context: Context, client: SignalClient): CloudProblem? = lock.withLock {
+        _cloudRunning.value = true
+        val problem = try {
+            problemOf(client.deleteCloudBackup()?.outcome)
+        } finally {
+            _cloudRunning.value = false
+        }
+        if (problem == null) prefs(context).edit().remove(CLOUD_ON).remove(CLOUD_LAST_PROBLEM).remove(CLOUD_LAST_TRY).apply()
+        _changed.value++
+        problem
+    }
+
+    /** Reads the backup in Signal's cloud back in: how many messages were not there yet, or why not. */
+    suspend fun restoreFromCloud(client: SignalClient): Pair<Int, CloudProblem?> = lock.withLock {
+        val read = client.readCloudBackup()
+        (read?.messages?.toInt() ?: 0) to problemOf(read?.outcome)
+    }
+
+    private fun problemOf(outcome: Int?): CloudProblem? = when (outcome) {
+        0 -> null
+        3 -> CloudProblem.Offline
+        4 -> CloudProblem.Wait
+        5 -> CloudProblem.TooLarge
+        6 -> CloudProblem.NoBackup
+        7 -> CloudProblem.Unreadable
+        else -> CloudProblem.Failed
     }
 
     /** Asks that the restore screen opens once Still is linked. */

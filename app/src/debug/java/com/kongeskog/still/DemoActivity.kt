@@ -86,6 +86,8 @@ class DemoActivity : ComponentActivity() {
             override fun enterSends(on: Boolean) = Unit
             override fun largeText(on: Boolean) = Unit
             override fun volumeKeys(keys: VolumeKeys) = Unit
+            override fun unreadButton(on: Boolean) = Unit
+            override fun unreadByScrolling(on: Boolean) = Unit
             override fun accessibilitySettings() = Unit
             override fun groupNotifications(on: Boolean) = Unit
             override fun callNotifications(on: Boolean) = Unit

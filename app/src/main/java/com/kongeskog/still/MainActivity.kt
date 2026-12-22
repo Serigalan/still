@@ -64,9 +64,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.serigalan.kompakt.kit.AppFrame
 import com.serigalan.kompakt.kit.KeyTurns
@@ -86,6 +88,7 @@ import com.kongeskog.still.ui.BubbleItem
 import com.kongeskog.still.ui.ConversationListScreen
 import com.kongeskog.still.ui.ConversationScreen
 import com.kongeskog.still.ui.ThreadItem
+import com.kongeskog.still.ui.UnreadView
 import com.kongeskog.still.ui.ContactItem
 import com.kongeskog.still.ui.ContactsScreen
 import com.kongeskog.still.ui.CreateScreen
@@ -150,12 +153,16 @@ import com.kongeskog.still.bridge.ProfileResult
 import com.kongeskog.still.bridge.BackupEvery
 import com.kongeskog.still.bridge.BackupProblem
 import com.kongeskog.still.bridge.Backups
+import com.kongeskog.still.bridge.CloudConfig
+import com.kongeskog.still.bridge.CloudProblem
 import com.kongeskog.still.bridge.RestoreProblem
 import com.kongeskog.still.bridge.RestoreStep
 import com.kongeskog.still.ui.BackupFrequency
 import com.kongeskog.still.ui.BackupPage
 import com.kongeskog.still.ui.BackupScreen
 import com.kongeskog.still.ui.BackupUi
+import com.kongeskog.still.ui.CloudUi
+import com.kongeskog.still.ui.NextBackup
 import com.kongeskog.still.ui.RestoreScreen
 import com.kongeskog.still.ui.RestoreUi
 import com.kongeskog.still.bridge.GroupLink
@@ -217,6 +224,10 @@ private val PICTURE_ENDINGS = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", "
 /** Larger HTML files are handed to another app rather than read into memory. */
 private const val MAX_HTML_BYTES = 4L * 1024 * 1024
 private const val PAGE_KEYS_MODE = "mode"
+/** How the unread conversations are opened. */
+private const val UNREAD_PREFS = "still_unread"
+private const val UNREAD_BUTTON = "button"
+private const val UNREAD_BY_SCROLLING = "scrolling"
 /** The names the choice has always been kept under. */
 private val STORED_VOLUME_KEYS = mapOf(VolumeKeys.OFF to "Off", VolumeKeys.DOWN_FORWARD to "DownForward", VolumeKeys.UP_FORWARD to "UpForward")
 /** How long to look for this phone's place, and a fix good enough to stop looking. */
@@ -237,6 +248,8 @@ private fun isGroupLink(url: String): Boolean =
 
 private sealed interface Nav {
     data object Threads : Nav
+    /** The unread conversations alone; it lies over [Threads] like a page before its first. */
+    data object Unread : Nav
     data class Chat(val thread: Long) : Nav
     data class Message(val thread: Long, val message: Long) : Nav
     data class PollVotes(val thread: Long, val message: Long) : Nav
@@ -374,10 +387,19 @@ class MainActivity : ComponentActivity() {
         mutableStateOf(STORED_VOLUME_KEYS.entries.firstOrNull { it.value == stored }?.key ?: VolumeKeys.DOWN_FORWARD)
     }
 
+    /** Whether a button, and scrolling up from the first page of the list, open the unread conversations. Kept on this phone only. */
+    private val unreadButton by lazy { mutableStateOf(getSharedPreferences(UNREAD_PREFS, MODE_PRIVATE).getBoolean(UNREAD_BUTTON, false)) }
+    private val unreadByScrolling by lazy { mutableStateOf(getSharedPreferences(UNREAD_PREFS, MODE_PRIVATE).getBoolean(UNREAD_BY_SCROLLING, true)) }
+
     /** Plays voice notes at the next speed, and keeps it for the next time. */
     private fun nextVoiceSpeed() {
         player.nextSpeed()
         getSharedPreferences(VOICE_PREFS, MODE_PRIVATE).edit().putFloat(VOICE_SPEED, player.speed.floatValue).apply()
+    }
+
+    private fun keepUnread(name: String, state: MutableState<Boolean>, on: Boolean) {
+        getSharedPreferences(UNREAD_PREFS, MODE_PRIVATE).edit().putBoolean(name, on).apply()
+        state.value = on
     }
 
     private fun setVolumeKeys(keys: VolumeKeys) {
@@ -813,7 +835,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            Nav.Threads -> {
+            Nav.Threads, Nav.Unread -> {
                 val connection by client.connection.collectAsState()
                 val history by client.history.collectAsState()
                 // Hold transient reconnect states for 3s so brief wakes/network switches don't flash on E-Ink.
@@ -843,6 +865,11 @@ class MainActivity : ComponentActivity() {
                     onNew = { push(Nav.Create) },
                     onSettings = { push(Nav.Settings(SettingsPage.Main)) },
                     onSearch = { push(Nav.Search) },
+                    // A page of its own, so that a conversation opened from it leads back to it.
+                    unread = UnreadView(top == Nav.Unread, unreadButton.value, unreadByScrolling.value) { show ->
+                        if (show && stack.last() == Nav.Threads) push(Nav.Unread)
+                        if (!show && stack.last() == Nav.Unread) pop()
+                    },
                     onLongPress = {
                         push(if (com.kongeskog.still.bridge.Tasks.isChat(it)) Nav.TaskChatActions(it) else Nav.ChatActions(it))
                     },
@@ -1647,20 +1674,57 @@ class MainActivity : ComponentActivity() {
         var keyRead by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { key = client.recoveryKey(); keyRead = true }
         val config = remember(changed) { Backups.config(this@MainActivity) }
-        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null) Backups.setFolder(this@MainActivity, uri)
+        val cloudRunning by Backups.cloudRunning.collectAsState()
+        val cloud by produceState<CloudConfig?>(null, changed) { value = Backups.cloud(this@MainActivity, client) }
+        fun frequency(every: BackupEvery) = when (every) {
+            BackupEvery.Off -> BackupFrequency.Off
+            BackupEvery.Daily -> BackupFrequency.Daily
+            BackupEvery.Weekly -> BackupFrequency.Weekly
         }
+        fun every(frequency: BackupFrequency) = when (frequency) {
+            BackupFrequency.Off -> BackupEvery.Off
+            BackupFrequency.Daily -> BackupEvery.Daily
+            BackupFrequency.Weekly -> BackupEvery.Weekly
+        }
+        fun moment(at: Long) = android.text.format.DateFormat.getMediumDateFormat(this).format(Date(at)) + ", " + timeOfDay(at)
+        fun next(at: Long?) = at?.let { if (it <= System.currentTimeMillis()) NextBackup.Soon else NextBackup.From(moment(it)) }
+        // The activity's scope: leaving the screen does not stop a backup half-way.
+        val backUpToCloud = {
+            lifecycleScope.launch {
+                val problem = Backups.backUpToCloud(this@MainActivity, client)
+                showNotice(problem?.let(::cloudProblem) ?: getString(UiR.string.backup_done))
+            }
+            Unit
+        }
+        val backUpNow = {
+            // The activity's scope: leaving the screen does not stop a backup half-way.
+            lifecycleScope.launch {
+                val problem = Backups.backUp(this@MainActivity, client)
+                showNotice(getString(if (problem == null) UiR.string.backup_done else UiR.string.backup_failed))
+            }
+            Unit
+        }
+        // The first one is written at once, as in the cloud, rather than some time soon.
+        val turnOn = {
+            Backups.setOn(this, true)
+            if (Backups.due(this)) backUpNow()
+        }
+        // Turned on without a folder: that is chosen first.
+        var turnOnAfterPick by rememberSaveable { mutableStateOf(false) }
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) {
+                Backups.setFolder(this@MainActivity, uri)
+                if (turnOnAfterPick) turnOn()
+            }
+            turnOnAfterPick = false
+        }
+        val pickFolder = { runCatching { pick.launch(config.folder) }.onFailure { showNotice(getString(UiR.string.folder_picker_missing)) }; Unit }
         val state = BackupUi(
+            on = config.on,
             folder = config.folderName,
-            frequency = when (config.every) {
-                BackupEvery.Off -> BackupFrequency.Off
-                BackupEvery.Daily -> BackupFrequency.Daily
-                BackupEvery.Weekly -> BackupFrequency.Weekly
-            },
+            frequency = frequency(config.every),
             keep = config.keep,
-            last = config.lastAt.takeIf { it > 0 }?.let {
-                android.text.format.DateFormat.getMediumDateFormat(this).format(Date(it)) + ", " + timeOfDay(it)
-            },
+            last = config.lastAt.takeIf { it > 0 }?.let(::moment),
             problem = config.lastProblem?.let {
                 getString(
                     when (it) {
@@ -1669,33 +1733,62 @@ class MainActivity : ComponentActivity() {
                     },
                 )
             },
+            next = next(config.nextAt),
             running = running,
             hasKey = !keyRead || key != null,
+            cloud = cloud?.let { c ->
+                CloudUi(
+                    on = c.on,
+                    frequency = frequency(c.every),
+                    last = c.lastAt.takeIf { it > 0 }?.let { moment(it) + " · " + android.text.format.Formatter.formatShortFileSize(this, c.bytes) },
+                    problem = c.lastProblem?.let(::cloudProblem),
+                    next = next(c.nextAt),
+                    running = cloudRunning,
+                    lastMoment = c.lastAt.takeIf { it > 0 }?.let(::moment),
+                )
+            },
         )
         BackupScreen(
             page, state, key, onBack, onOpen,
-            onFolder = { runCatching { pick.launch(config.folder) }.onFailure { showNotice(getString(UiR.string.folder_picker_missing)) } },
-            onFrequency = {
-                Backups.setEvery(
-                    this, when (it) {
-                        BackupFrequency.Off -> BackupEvery.Off
-                        BackupFrequency.Daily -> BackupEvery.Daily
-                        BackupFrequency.Weekly -> BackupEvery.Weekly
-                    },
-                )
-                onBack()
-            },
+            onFolder = { turnOnAfterPick = false; pickFolder() },
+            onFrequency = { Backups.setEvery(this, every(it)); onBack() },
             onKeep = { Backups.setKeep(this, it); onBack() },
-            onBackUpNow = {
-                // The activity's scope: leaving the screen does not stop a backup half-way.
-                lifecycleScope.launch {
-                    val problem = Backups.backUp(this@MainActivity, client)
-                    showNotice(getString(if (problem == null) UiR.string.backup_done else UiR.string.backup_failed))
+            onBackUpNow = backUpNow,
+            onRestore = onRestore,
+            onLocal = { on ->
+                when {
+                    !on -> Backups.setOn(this, false)
+                    config.folder == null -> { turnOnAfterPick = true; pickFolder() }
+                    else -> turnOn()
                 }
             },
-            onRestore = onRestore,
+            onCloud = { on ->
+                if (on) {
+                    Backups.setCloudOn(this)
+                    backUpToCloud()
+                } else {
+                    lifecycleScope.launch {
+                        val problem = Backups.deleteCloud(this@MainActivity, client)
+                        showNotice(problem?.let(::cloudProblem) ?: getString(UiR.string.cloud_deleted))
+                    }
+                }
+            },
+            onCloudFrequency = { Backups.setCloudEvery(this, every(it)); onBack() },
+            onCloudNow = backUpToCloud,
         )
     }
+
+    /** Why something with the backup in Signal's cloud did not work, in words. */
+    private fun cloudProblem(problem: CloudProblem): String = getString(
+        when (problem) {
+            CloudProblem.Offline -> UiR.string.profile_offline
+            CloudProblem.Wait -> UiR.string.too_many_tries
+            CloudProblem.TooLarge -> UiR.string.cloud_too_large
+            CloudProblem.NoBackup -> UiR.string.restore_cloud_none
+            CloudProblem.Unreadable -> UiR.string.restore_damaged
+            CloudProblem.Failed -> UiR.string.backup_failed
+        },
+    )
 
     @Composable
     private fun RestorePage(client: SignalClient, onBack: () -> Unit, onDone: () -> Unit) {
@@ -1703,6 +1796,7 @@ class MainActivity : ComponentActivity() {
         var snapshot by remember { mutableStateOf<com.kongeskog.still.bridge.BackupSnapshot?>(null) }
         val busy = state is RestoreUi.Working
         val status by client.linkTransferStatus.collectAsState()
+        val cloud by produceState(false) { value = Backups.cloud(this@MainActivity, client) != null }
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
             lifecycleScope.launch {
@@ -1741,6 +1835,17 @@ class MainActivity : ComponentActivity() {
                 }
             },
             onDone = onDone,
+            onCloud = if (!cloud) null else ({
+                state = RestoreUi.Working(getString(UiR.string.restore_reading))
+                lifecycleScope.launch {
+                    val (messages, problem) = Backups.restoreFromCloud(client)
+                    state = when (problem) {
+                        null -> RestoreUi.Done(getString(UiR.string.restore_cloud_done, messages))
+                        CloudProblem.Failed -> RestoreUi.Failed(getString(UiR.string.restore_damaged))
+                        else -> RestoreUi.Failed(cloudProblem(problem))
+                    }
+                }
+            }),
         )
     }
 
@@ -2563,6 +2668,8 @@ class MainActivity : ComponentActivity() {
             override fun callNotifications(on: Boolean) = client.update { it.copy(callNotifications = on) }
             override fun blockUnknown(on: Boolean) = client.update { it.copy(blockUnknown = on) }
             override fun volumeKeys(keys: VolumeKeys) = setVolumeKeys(keys)
+            override fun unreadButton(on: Boolean) = keepUnread(UNREAD_BUTTON, unreadButton, on)
+            override fun unreadByScrolling(on: Boolean) = keepUnread(UNREAD_BY_SCROLLING, unreadByScrolling, on)
             override fun accessibilitySettings() {
                 runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             }
@@ -2612,6 +2719,7 @@ class MainActivity : ComponentActivity() {
                 systemRingtones = systemRingtones,
                 enterSends = settings.enterSends, largeText = settings.largeText,
                 volumeKeys = volumeKeys.value,
+                unreadButton = unreadButton.value, unreadByScrolling = unreadByScrolling.value,
                 keyCatchers = if (page == SettingsPage.PageKeys || page == SettingsPage.PageKeysHelp) keyCatchers() else emptyList(),
             ),
             actions, onBack, onOpen,

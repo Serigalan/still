@@ -137,6 +137,13 @@ data class ThreadItem(
     val request: Boolean = false,
 )
 
+/**
+ * The unread conversations alone, over the whole list like a page before its first: [button] and
+ * [scrolling] say how they are opened, [shown] whether they are. They close by going back, by
+ * turning on from their last page, and on their own once none is left.
+ */
+class UnreadView(val shown: Boolean, val button: Boolean, val scrolling: Boolean, val onShow: (Boolean) -> Unit)
+
 /** The conversation list. */
 @Composable
 fun ConversationListScreen(
@@ -145,40 +152,64 @@ fun ConversationListScreen(
     archived: Int = 0, onArchived: () -> Unit = {},
     /** Set when this screen is itself the archive. */
     onBack: (() -> Unit)? = null,
+    /** Set where the unread conversations can be shown alone. */
+    unread: UnreadView? = null,
     /** Optional tap action for actionable status bars (e.g. "Signed out by Signal. Link again."). */
     onStatusClick: (() -> Unit)? = null,
     /** A long press on a conversation: what can be done with it. */
     onLongPress: (Long) -> Unit = {},
 ) {
-    val actions = if (onBack != null) emptyList() else listOf(
+    val waiting = remember(threads) { threads.filter { it.unread > 0 } }
+    // With the last one read the whole list is back at once, rather than an empty page first.
+    val onlyUnread = unread != null && unread.shown && waiting.isNotEmpty()
+    if (unread != null && unread.shown && waiting.isEmpty()) LaunchedEffect(Unit) { unread.onShow(false) }
+    val shown = if (onlyUnread) waiting else threads
+    val folders = if (archived > 0 && !onlyUnread) 1 else 0
+    val open = unread?.let { { it.onShow(true) } }
+    val close = unread?.let { { it.onShow(false) } }
+    val actions = if (onBack != null || onlyUnread) emptyList() else listOfNotNull(
+        // Grey while there is nothing unread.
+        open?.takeIf { unread.button }?.let { HeaderAction(Glyphs.Unread, stringResource(R.string.unread_messages), enabled = waiting.isNotEmpty(), onClick = it) },
         HeaderAction(Glyphs.Search, stringResource(R.string.search), onClick = onSearch),
         HeaderAction(Glyphs.Settings, stringResource(R.string.settings), onClick = onSettings),
         HeaderAction(Glyphs.Add, stringResource(R.string.create), style = HeaderAction.Style.FILLED, onClick = onNew),
     )
+    val title = when {
+        onlyUnread -> R.string.unread
+        onBack != null -> R.string.archived
+        else -> R.string.chats
+    }
     val request = stringResource(R.string.request_label)
-    Screen(stringResource(if (onBack != null) R.string.archived else R.string.chats), onBack, actions = actions) {
+    Screen(stringResource(title), if (onlyUnread) close else onBack, actions = actions) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            val rows = threads.size + if (archived > 0) 1 else 0
+            val rows = shown.size + folders
             if (rows == 0) {
                 // A new account's first screen: say why it is empty and where to start.
                 if (onBack == null) EmptyState(stringResource(R.string.no_conversations_yet_tap_to_write_to_som))
                 return@Box
             }
-            PagedRows(rows, key = { threads.getOrNull(it)?.id ?: "archived" }) { i ->
-                val thread = threads.getOrNull(i)
-                if (thread == null) {
-                    FolderRow(stringResource(R.string.archived), "$archived", onArchived)
-                } else {
-                    ConversationRow(
-                        title = thread.title,
-                        text = if (thread.request) "$request · ${thread.snippet}" else thread.snippet,
-                        time = thread.time,
-                        onClick = { onOpen(thread.id) },
-                        unread = thread.unread > 0,
-                        onLongClick = { onLongPress(thread.id) },
-                        // Pinned conversations come first; a solid rule closes them off from the rest.
-                        ruleBelow = thread.pinned && threads.getOrNull(i + 1)?.pinned != true,
-                    )
+            // Each of the two lists starts at its first page.
+            key(onlyUnread) {
+                PagedRows(
+                    rows, key = { shown.getOrNull(it)?.id ?: "archived" },
+                    onBefore = open?.takeIf { unread.scrolling && !onlyUnread && waiting.isNotEmpty() },
+                    onAfter = close?.takeIf { unread.scrolling && onlyUnread },
+                ) { i ->
+                    val thread = shown.getOrNull(i)
+                    if (thread == null) {
+                        FolderRow(stringResource(R.string.archived), "$archived", onArchived)
+                    } else {
+                        ConversationRow(
+                            title = thread.title,
+                            text = if (thread.request) "$request · ${thread.snippet}" else thread.snippet,
+                            time = thread.time,
+                            onClick = { onOpen(thread.id) },
+                            unread = thread.unread > 0,
+                            onLongClick = { onLongPress(thread.id) },
+                            // Pinned conversations come first; a solid rule closes them off from the rest.
+                            ruleBelow = thread.pinned && shown.getOrNull(i + 1)?.pinned != true,
+                        )
+                    }
                 }
             }
         }

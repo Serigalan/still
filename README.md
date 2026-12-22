@@ -53,10 +53,15 @@ Taken on an emulator with made-up conversations, in greyscale as the Kompakt sho
 - Notifications, typing indicators, read receipts
 - Mute, pin, archive, mark unread, block, safety numbers, search; a long press on a
   conversation offers the most common of these
+- The unread conversations on a page of their own: scroll up from the top of the list to open
+  it, and on past its end to be back; or by a button (Settings > Chats > Unread messages)
 - Your profile: name, About and username
 - Message history transferred from the official app when you link
 - Backups to a folder on the phone, by hand, daily or weekly, in the format of Signal's
   on-device backups; restore them with your recovery key, also when setting Sotto up
+- Backups in Signal's cloud, encrypted, daily or weekly, while Sotto is your main device: the
+  messages without photos and files, at the place and in the format of Signal's own free
+  backups, so that Signal's apps can restore them with your recovery key
 - Link and remove secondary devices (such as Signal Desktop) when Sotto is your main device
 - Optional task chats (off by default, under Settings > Advanced): each chosen CalDAV list
   becomes a chat of its own, synced at times you choose. Open tasks are listed nearest due

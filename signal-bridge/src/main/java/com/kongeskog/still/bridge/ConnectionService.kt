@@ -62,6 +62,7 @@ class ConnectionService : Service() {
                 delay(5 * 60 * 1000L)
                 while (true) {
                     if (Backups.due(this@ConnectionService)) Backups.backUp(this@ConnectionService, client)
+                    Backups.keepCloud(this@ConnectionService, client)
                     delay(30 * 60 * 1000L)
                 }
             }

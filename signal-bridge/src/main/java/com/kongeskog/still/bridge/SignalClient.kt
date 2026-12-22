@@ -1131,6 +1131,20 @@ class SignalClient private constructor(private val context: Context) {
         runCatching { core().restoreBackupMedia(name, path) }.getOrDefault(false)
     }
 
+    /** Whether this device can keep a backup in Signal's cloud, and the last one; null when that cannot be read. */
+    internal suspend fun cloudBackupState() = withContext(Dispatchers.IO) { runCatching { core().cloudBackupState() }.getOrNull() }
+
+    /** Writes a backup to Signal's cloud, by way of a file in [workDir]. */
+    internal suspend fun writeCloudBackup(workDir: String) = withContext(Dispatchers.IO) { runCatching { core().writeCloudBackup(workDir) }.getOrNull() }
+
+    /** Reads the backup in Signal's cloud back in. */
+    internal suspend fun readCloudBackup() = withContext(Dispatchers.IO) { runCatching { core().readCloudBackup() }.getOrNull() }
+
+    /** Reminds Signal of the backup, if that is due. */
+    internal suspend fun refreshCloudBackup() = withContext(Dispatchers.IO) { runCatching { core().refreshCloudBackup() }.getOrNull() }
+
+    internal suspend fun deleteCloudBackup() = withContext(Dispatchers.IO) { runCatching { core().deleteCloudBackup() }.getOrNull() }
+
     internal suspend fun finishBackupRestore() = withContext(Dispatchers.IO) { runCatching { core().finishBackupRestore() } }
 
     /** The account's profile as Signal has it; null without connection. */
