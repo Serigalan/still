@@ -19,8 +19,8 @@ android {
         applicationId = "com.serigalan.still"
         minSdk = 31
         targetSdk = 31 // the Kompakt runs Android 12
-        versionCode = 25
-        versionName = "0.10.0"
+        versionCode = 26
+        versionName = "0.10.1"
         manifestPlaceholders["appLabel"] = "Sotto"
         // The phone is arm64. `-Pemulator` adds x86_64 for the desktop emulator only.
         ndk { abiFilters += if (project.hasProperty("emulator")) listOf("arm64-v8a", "x86_64") else listOf("arm64-v8a") }
