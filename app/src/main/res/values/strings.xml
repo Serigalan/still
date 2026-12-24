@@ -49,4 +49,7 @@
     <string name="app_group_call_subtitle">Group voice call</string>
     <string name="app_call_link_subtitle">Signal call link</string>
     <string name="app_call_name">Call name</string>
+    <string name="app_could_not_play_the_voice_note">Could not play the voice note.</string>
+    <string name="app_media_volume_at_zero">The media volume is at zero.</string>
+    <string name="app_turn_up">Turn up</string>
 </resources>

@@ -49,4 +49,7 @@
     <string name="app_group_call_subtitle">Gruppen-Sprachanruf</string>
     <string name="app_call_link_subtitle">Signal-Anruflink</string>
     <string name="app_call_name">Anrufname</string>
+    <string name="app_could_not_play_the_voice_note">Sprachnachricht konnte nicht abgespielt werden.</string>
+    <string name="app_media_volume_at_zero">Die Medienlautstärke steht auf null.</string>
+    <string name="app_turn_up">Lauter</string>
 </resources>

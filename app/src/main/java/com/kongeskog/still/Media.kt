@@ -4,11 +4,16 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
@@ -296,11 +301,28 @@ private class ZeroingSource(private val bytes: ByteArray) : MediaDataSource() {
     }
 }
 
+/** Why a voice note that was asked for is not heard. */
+enum class NotHeard { VolumeAtZero, CannotBePlayed }
+
 /**
  * Plays one voice note at a time, decrypting `.stla` off the main thread into a zeroizing
  * [MediaDataSource]. Also knows how long voice notes are, since Signal does not send it along.
  */
-class VoicePlayer {
+class VoicePlayer(context: Context) {
+    private val audio by lazy { context.getSystemService(AudioManager::class.java) }
+    private val attributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    /** Music pauses for a voice note, and a voice note stops for whatever else is to be heard, such as a call. */
+    private val focus by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(attributes)
+            .setOnAudioFocusChangeListener({ change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) stop()
+            }, Handler(Looper.getMainLooper()))
+            .build()
+    }
     private var player: MediaPlayer? = null
     private var pendingJob: Job? = null
     private var tickJob: Job? = null
@@ -314,6 +336,8 @@ class VoicePlayer {
     val speed = mutableFloatStateOf(1f)
     /** Told which voice note played to its end, so that the next one can follow. */
     var onFinished: ((Long) -> Unit)? = null
+    /** Told why there is nothing to hear, so that it can be shown. */
+    var onNotHeard: ((NotHeard) -> Unit)? = null
     private val measuring = HashSet<Long>()
     /** One voice note is decrypted at a time for measuring, so a long chat does not fill memory. */
     private val measureLock = Mutex()
@@ -365,9 +389,8 @@ class VoicePlayer {
     }
 
     fun toggle(scope: CoroutineScope, id: Long, path: String, readBytes: (String) -> ByteArray?) {
-        val wasPlaying = playing.value == id
-        stop()
-        if (wasPlaying) return
+        if (playing.value == id) return stop()
+        end()
         playing.value = id
         pendingJob = scope.launch {
             val bytes = if (path.endsWith(".stla")) {
@@ -376,7 +399,7 @@ class VoicePlayer {
                 null
             }
             if (path.endsWith(".stla") && bytes == null) {
-                stop()
+                fail()
                 return@launch
             }
             if (playing.value != id) {
@@ -387,6 +410,7 @@ class VoicePlayer {
             player = mp
             var dataSourceAttached = false
             try {
+                mp.setAudioAttributes(attributes)
                 if (bytes != null) {
                     mp.setDataSource(ZeroingSource(bytes))
                     dataSourceAttached = true
@@ -394,18 +418,22 @@ class VoicePlayer {
                     mp.setDataSource(path)
                 }
                 mp.setOnCompletionListener {
-                    stop()
+                    end()
                     onFinished?.invoke(id)
+                    // Music goes on once no other voice note follows.
+                    if (playing.value == null) audio.abandonAudioFocusRequest(focus)
                 }
-                mp.setOnErrorListener { _, _, _ -> stop(); true }
+                mp.setOnErrorListener { _, what, extra ->
+                    Log.w("VoicePlayer", "A voice note broke off: $what, $extra")
+                    fail()
+                    true
+                }
                 withContext(Dispatchers.IO) { mp.prepare() }
-                if (playing.value != id || player !== mp) {
-                    stop()
-                    return@launch
-                }
                 if (id !in lengths && mp.duration > 0) lengths[id] = ((mp.duration + 500) / 1000).coerceAtLeast(1)
+                untilAudible()
+                audio.requestAudioFocus(focus)
                 mp.start()
-                applySpeed(mp)
+                if (speed.floatValue != 1f) applySpeed(mp)
                 // Whole seconds only, so the screen redraws once a second at most.
                 tickJob = scope.launch {
                     while (player === mp) {
@@ -413,11 +441,39 @@ class VoicePlayer {
                         delay(250)
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 if (!dataSourceAttached) bytes?.fill(0)
-                stop()
+                // Otherwise it was stopped meanwhile, and the voice note asked for since must play on.
+                if (player === mp) {
+                    Log.w("VoicePlayer", "Could not play a voice note", e)
+                    fail()
+                }
             }
         }
+    }
+
+    /**
+     * With the media volume at zero a voice note would play unheard, so it begins once that is
+     * turned up. It is easily overlooked: the Kompakt's own control panel only has the ringtone's.
+     */
+    private suspend fun untilAudible() {
+        if (audible()) return
+        onNotHeard?.invoke(NotHeard.VolumeAtZero)
+        while (!audible()) delay(250)
+    }
+
+    private fun audible() = audio.getStreamVolume(AudioManager.STREAM_MUSIC) > 0
+
+    /** Turns the media volume up, to a third at least, which is where Android starts out, and shows it. */
+    fun turnUp() {
+        val most = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val louder = maxOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC) + 1, most / 3)
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, minOf(louder, most), AudioManager.FLAG_SHOW_UI)
+    }
+
+    private fun fail() {
+        stop()
+        onNotHeard?.invoke(NotHeard.CannotBePlayed)
     }
 
     /** The next speed after the present one: 1, 1.5, 2, then 1 again. Applies at once to what plays. */
@@ -439,6 +495,13 @@ class VoicePlayer {
     }
 
     fun stop() {
+        if (playing.value == null) return
+        end()
+        audio.abandonAudioFocusRequest(focus)
+    }
+
+    /** Ends what plays, but keeps the sound to itself, since another voice note may follow. */
+    private fun end() {
         pendingJob?.cancel()
         pendingJob = null
         tickJob?.cancel()

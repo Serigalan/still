@@ -41,6 +41,7 @@ import com.kongeskog.still.ui.ViewOnceNote
 import com.kongeskog.still.ui.ViewOnceUi
 import android.os.Build
 import android.app.KeyguardManager
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.KeyEvent
 import com.kongeskog.still.bridge.ConnectionService
@@ -346,6 +347,12 @@ class MainActivity : ComponentActivity() {
         val client = SignalClient.get(this)
         AttachmentMedia.readBytes = client::readAttachmentBytes
         player.speed.floatValue = getSharedPreferences(VOICE_PREFS, MODE_PRIVATE).getFloat(VOICE_SPEED, 1f)
+        player.onNotHeard = { why ->
+            when (why) {
+                NotHeard.VolumeAtZero -> overlays.tell(getString(R.string.app_media_volume_at_zero), getString(R.string.app_turn_up)) { player.turnUp() }
+                NotHeard.CannotBePlayed -> showNotice(getString(R.string.app_could_not_play_the_voice_note))
+            }
+        }
         setContent {
             KompaktTheme {
                 CompositionLocalProvider(LocalIndication provides NoIndication) {
@@ -395,7 +402,7 @@ class MainActivity : ComponentActivity() {
     private val requestedGroupLink = mutableStateOf<String?>(null)
     private var resumed = false
     private val recorder by lazy { VoiceRecorder(this) }
-    private val player = VoicePlayer()
+    private val player = VoicePlayer(this)
 
     /** Which volume key pages forward. Kept on this phone only, like the ringtone. */
     private val volumeKeys by lazy {
@@ -439,6 +446,8 @@ class MainActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) turn(down == (keys == VolumeKeys.DOWN_FORWARD))
             return true
         }
+        // The Kompakt's keys are for the ringtone first; a voice note is heard at the media volume.
+        if (volumeKey) volumeControlStream = if (player.playing.value != null) AudioManager.STREAM_MUSIC else AudioManager.USE_DEFAULT_STREAM_TYPE
         return super.dispatchKeyEvent(event)
     }
 
